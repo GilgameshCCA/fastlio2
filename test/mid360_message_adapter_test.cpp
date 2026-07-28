@@ -1,10 +1,12 @@
 #include "ros1/mid360_message_adapter.hpp"
+#include "ros1/lidar_buffer_state.hpp"
 
 #include <pcl/point_cloud.h>
 #include <pcl/point_types.h>
 
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -320,6 +322,25 @@ void testDefaultParameterMapping() {
       "point-filter default was not mapped");
 }
 
+void testTimestampRollbackReset() {
+  std::deque<int> lidar_buffer{10, 20};
+  std::deque<double> time_buffer{100.0, 200.0};
+  bool lidar_pushed = true;
+
+  fast_lio::ros1::resetLidarBufferState(
+      lidar_buffer, time_buffer, lidar_pushed);
+
+  require(lidar_buffer.empty(), "rollback left queued point clouds");
+  require(time_buffer.empty(), "rollback left queued timestamps");
+  require(!lidar_pushed, "rollback left a pending point cloud");
+
+  lidar_buffer.push_back(30);
+  time_buffer.push_back(50.0);
+  require(
+      lidar_buffer.front() == 30 && time_buffer.front() == 50.0,
+      "new point cloud and timestamp were not paired after rollback");
+}
+
 void testFixture(
     const std::string& input_path,
     const std::string& expected_path,
@@ -366,6 +387,7 @@ int main() {
   run("valid field conversion and order", testValidConversion);
   run("length mismatch rejection", testLengthMismatch);
   run("default parameter mapping", testDefaultParameterMapping);
+  run("timestamp rollback resets paired queues", testTimestampRollbackReset);
   run("default fixture through adapter", testDefaultFixture);
   run("feature fixture through adapter", testFeatureFixture);
 

@@ -1,6 +1,7 @@
 #include "fast_lio/core/mid360_preprocessor.hpp"
 #include "fast_lio/core/sensor_data.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -68,6 +69,62 @@ class Mid360PreprocessorTestAccess {
   static std::size_t allBlindReturns(
       const Mid360Preprocessor& preprocessor) {
     return preprocessor.all_blind_returns_;
+  }
+
+  static std::string featureSequence(
+      const Mid360Preprocessor& preprocessor,
+      std::size_t line) {
+    std::string result;
+    for (const Mid360Preprocessor::PointInfo& type :
+         preprocessor.point_types_.at(line)) {
+      switch (type.feature) {
+        case Mid360Preprocessor::kNormal:
+          result.push_back('N');
+          break;
+        case Mid360Preprocessor::kPossiblePlane:
+          result.push_back('P');
+          break;
+        case Mid360Preprocessor::kRealPlane:
+          result.push_back('R');
+          break;
+        case Mid360Preprocessor::kEdgeJump:
+          result.push_back('J');
+          break;
+        case Mid360Preprocessor::kEdgePlane:
+          result.push_back('E');
+          break;
+        case Mid360Preprocessor::kWire:
+          result.push_back('W');
+          break;
+      }
+    }
+    return result;
+  }
+
+  static bool isPreviousEdgeJump(
+      const Mid360Preprocessor& preprocessor,
+      std::size_t line,
+      std::size_t index) {
+    const Mid360Preprocessor::PointInfo& type =
+        preprocessor.point_types_.at(line).at(index);
+    return type.feature == Mid360Preprocessor::kEdgeJump &&
+        type.edge_jump[Mid360Preprocessor::kPrevious] ==
+            Mid360Preprocessor::kNeighborNormal &&
+        type.edge_jump[Mid360Preprocessor::kNext] ==
+            Mid360Preprocessor::kNeighborZero;
+  }
+
+  static bool isNextEdgeJump(
+      const Mid360Preprocessor& preprocessor,
+      std::size_t line,
+      std::size_t index) {
+    const Mid360Preprocessor::PointInfo& type =
+        preprocessor.point_types_.at(line).at(index);
+    return type.feature == Mid360Preprocessor::kEdgeJump &&
+        type.edge_jump[Mid360Preprocessor::kPrevious] ==
+            Mid360Preprocessor::kNeighborZero &&
+        type.edge_jump[Mid360Preprocessor::kNext] ==
+            Mid360Preprocessor::kNeighborNormal;
   }
 };
 
@@ -444,6 +501,63 @@ void testFeatureGolden() {
       "feature golden did not enter planeJudge");
 }
 
+Mid360Preprocessor runDirectedFeatureGolden(
+    const char* input_path,
+    const char* expected_path,
+    const char* expected_features) {
+  Mid360Preprocessor preprocessor({true, 4, 0.5, 3});
+  PointCloud output;
+  preprocessor.process(readInput(input_path), output);
+  requireEquivalent(output, readExpected(expected_path));
+  require(
+      Mid360PreprocessorTestAccess::featureSequence(preprocessor, 0) ==
+          expected_features,
+      std::string(input_path) + " feature classification changed");
+  return preprocessor;
+}
+
+void testPreviousEdgeGolden() {
+  const Mid360Preprocessor preprocessor = runDirectedFeatureGolden(
+      "feature_previous_edge_input.csv",
+      "feature_previous_edge_expected.csv",
+      "NNNJNNN");
+  require(
+      Mid360PreprocessorTestAccess::isPreviousEdgeJump(
+          preprocessor, 0, 3),
+      "previous-side edgeJumpJudge branch was not accepted");
+}
+
+void testNextEdgeGolden() {
+  const Mid360Preprocessor preprocessor = runDirectedFeatureGolden(
+      "feature_next_edge_input.csv",
+      "feature_next_edge_expected.csv",
+      "NNNJNNN");
+  require(
+      Mid360PreprocessorTestAccess::isNextEdgeJump(preprocessor, 0, 3),
+      "next-side edgeJumpJudge branch was not accepted");
+}
+
+void testWireGolden() {
+  runDirectedFeatureGolden(
+      "feature_wire_input.csv",
+      "feature_wire_expected.csv",
+      "NNNWNNN");
+}
+
+void testSmallPlaneGolden() {
+  runDirectedFeatureGolden(
+      "feature_small_plane_input.csv",
+      "feature_small_plane_expected.csv",
+      "NNRRRNN");
+}
+
+void testPlaneInterruptionGolden() {
+  runDirectedFeatureGolden(
+      "feature_plane_interruption_input.csv",
+      "feature_plane_interruption_expected.csv",
+      "PRRRRRRRRRPNNNN");
+}
+
 void testFeatureScanBoundaries() {
   PointCloud output;
 
@@ -612,6 +726,57 @@ void testCapacityStability() {
   }
 }
 
+void testRepresentativeFrameThroughput() {
+  constexpr std::size_t kPointCount = 100000;
+  Mid360Frame frame{};
+  frame.points.reserve(kPointCount + 1);
+  frame.points.push_back(makePoint(99, 99, 99, 0));
+
+  std::uint32_t state = 0x12345678u;
+  for (std::size_t index = 0; index < kPointCount; ++index) {
+    state = state * 1664525u + 1013904223u;
+    const float x =
+        5.0f + static_cast<float>(state & 0xffffu) / 6553.5f;
+    state = state * 1664525u + 1013904223u;
+    const float y =
+        -5.0f + static_cast<float>(state & 0xffffu) / 6553.5f;
+    state = state * 1664525u + 1013904223u;
+    const float z =
+        -1.0f + static_cast<float>(state & 0xffffu) / 32767.5f;
+    frame.points.push_back(makePoint(
+        x,
+        y,
+        z,
+        static_cast<std::uint32_t>(index + 1),
+        static_cast<std::uint8_t>(index % 4)));
+  }
+
+  PointCloud output;
+  Mid360Preprocessor default_preprocessor({false, 4, 0.5, 3});
+  const auto default_start = std::chrono::steady_clock::now();
+  default_preprocessor.process(frame, output);
+  const auto default_end = std::chrono::steady_clock::now();
+  require(!output.empty(), "representative default frame produced no output");
+  requireMetadata(output);
+
+  Mid360Preprocessor feature_preprocessor({true, 4, 0.5, 3});
+  const auto feature_start = std::chrono::steady_clock::now();
+  feature_preprocessor.process(frame, output);
+  const auto feature_end = std::chrono::steady_clock::now();
+  requireMetadata(output);
+
+  const double default_milliseconds =
+      std::chrono::duration<double, std::milli>(
+          default_end - default_start).count();
+  const double feature_milliseconds =
+      std::chrono::duration<double, std::milli>(
+          feature_end - feature_start).count();
+  std::cout << "[INFO] " << kPointCount
+            << "-point throughput baseline: default="
+            << default_milliseconds << " ms, feature="
+            << feature_milliseconds << " ms\n";
+}
+
 }  // namespace
 
 int main() {
@@ -630,10 +795,17 @@ int main() {
   run("default golden", testDefaultGolden);
   run("default boundaries", testDefaultBoundaries);
   run("feature golden", testFeatureGolden);
+  run("previous-side edge golden", testPreviousEdgeGolden);
+  run("next-side edge golden", testNextEdgeGolden);
+  run("wire golden", testWireGolden);
+  run("small-plane golden", testSmallPlaneGolden);
+  run("plane interruption golden", testPlaneInterruptionGolden);
   run("feature scan boundaries", testFeatureScanBoundaries);
   run("feature defect cases", testFeatureDefectCases);
   run("config validation", testConfigValidation);
   run("capacity stability 10000 frames", testCapacityStability);
+  run("representative 100000-point throughput",
+      testRepresentativeFrameThroughput);
 
   return failures == 0 ? 0 : 1;
 }

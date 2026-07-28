@@ -1,15 +1,29 @@
 cmake_minimum_required(VERSION 3.13)
 project(fast_lio LANGUAGES C CXX)
 
-option(FAST_LIO_BUILD_ROS1 "Build the temporary ROS 1 regression node" ON)
+option(FAST_LIO_BUILD_ROS1 "Build the ROS 1 node and adapter" ON)
 option(FAST_LIO_ENABLE_SANITIZERS
   "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 include(CTest)
 
+if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING
+    "Choose the type of build (Debug, Release, RelWithDebInfo, MinSizeRel)"
+    FORCE
+  )
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+set(FAST_LIO_BUILD_TESTS ${BUILD_TESTING})
+if(FAST_LIO_BUILD_ROS1
+   AND DEFINED CATKIN_ENABLE_TESTING
+   AND NOT CATKIN_ENABLE_TESTING)
+  set(FAST_LIO_BUILD_TESTS OFF)
+endif()
 
 if(FAST_LIO_ENABLE_SANITIZERS
    AND NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -55,7 +69,7 @@ target_link_libraries(fast_lio_core_preprocess
 )
 fast_lio_enable_sanitizers(fast_lio_core_preprocess)
 
-if(BUILD_TESTING)
+if(FAST_LIO_BUILD_TESTS)
   find_program(FAST_LIO_SHA256SUM_EXECUTABLE sha256sum)
   if(NOT FAST_LIO_SHA256SUM_EXECUTABLE)
     message(FATAL_ERROR "sha256sum is required for fixture verification")
@@ -86,7 +100,7 @@ if(FAST_LIO_BUILD_ROS1)
   find_path(MATPLOTLIB_CPP_INCLUDE_DIRS "matplotlibcpp.h"
     HINTS ${CMAKE_CURRENT_SOURCE_DIR}/include
   )
-  find_package(OpenMP QUIET)
+  find_package(OpenMP REQUIRED COMPONENTS CXX)
   find_package(Threads REQUIRED)
   find_package(catkin REQUIRED COMPONENTS
     geometry_msgs
@@ -112,6 +126,10 @@ if(FAST_LIO_BUILD_ROS1)
   )
 
   catkin_package(
+    INCLUDE_DIRS
+      include
+    LIBRARIES
+      fast_lio_core_preprocess
     CATKIN_DEPENDS
       geometry_msgs
       nav_msgs
@@ -145,7 +163,7 @@ if(FAST_LIO_BUILD_ROS1)
   )
   fast_lio_enable_sanitizers(fast_lio_ros1_mid360_adapter)
 
-  if(BUILD_TESTING)
+  if(FAST_LIO_BUILD_TESTS)
     add_executable(mid360_message_adapter_test
       test/mid360_message_adapter_test.cpp
     )
@@ -213,13 +231,59 @@ if(FAST_LIO_BUILD_ROS1)
   )
   target_link_libraries(fastlio_mapping PRIVATE
     fast_lio_ros1_mid360_adapter
+    OpenMP::OpenMP_CXX
     ${catkin_LIBRARIES}
     ${PCL_LIBRARIES}
     ${PYTHON_LIBRARIES}
     Threads::Threads
   )
-  if(OpenMP_CXX_FOUND)
-    target_link_libraries(fastlio_mapping PRIVATE OpenMP::OpenMP_CXX)
+  if(FAST_LIO_BUILD_TESTS)
+    add_test(NAME invalid_config_startup_test
+      COMMAND bash
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/ros1_invalid_config_startup_test.sh
+        $<TARGET_FILE:fastlio_mapping>
+    )
+    set_tests_properties(invalid_config_startup_test PROPERTIES
+      TIMEOUT 20
+    )
+
+    if(TARGET tests)
+      add_dependencies(tests
+        mid360_preprocessor_test
+        mid360_message_adapter_test
+        fastlio_mapping
+      )
+    endif()
+    if(TARGET run_tests)
+      add_custom_target(run_tests_fast_lio_ctest
+        COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        DEPENDS
+          mid360_preprocessor_test
+          mid360_message_adapter_test
+          fastlio_mapping
+        USES_TERMINAL
+      )
+      add_dependencies(run_tests run_tests_fast_lio_ctest)
+    endif()
   endif()
+
   fast_lio_enable_sanitizers(fastlio_mapping)
+
+  install(TARGETS
+      fast_lio_core_preprocess
+      fastlio_mapping
+    ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
+    LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
+    RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
+  )
+  install(DIRECTORY include/fast_lio/
+    DESTINATION ${CATKIN_PACKAGE_INCLUDE_DESTINATION}
+  )
+  install(DIRECTORY
+      config
+      launch
+      rviz_cfg
+    DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
+  )
 endif()

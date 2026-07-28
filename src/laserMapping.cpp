@@ -38,6 +38,7 @@
 #include <thread>
 #include <fstream>
 #include <memory>
+#include <stdexcept>
 #include <csignal>
 #include <unistd.h>
 #include <Python.h>
@@ -58,6 +59,7 @@
 #include <tf/transform_broadcaster.h>
 #include <geometry_msgs/Vector3.h>
 #include <livox_ros_driver/CustomMsg.h>
+#include "ros1/lidar_buffer_state.hpp"
 #include "ros1/mid360_message_adapter.hpp"
 #include <ikd-Tree/ikd_Tree.h>
 
@@ -294,7 +296,8 @@ void livox_pcl_cbk(const livox_ros_driver::CustomMsg::ConstPtr &msg)
         if (frame.timestamp_seconds < last_timestamp_lidar)
         {
             ROS_ERROR("lidar loop back, clear buffer");
-            lidar_buffer.clear();
+            fast_lio::ros1::resetLidarBufferState(
+                lidar_buffer, time_buffer, lidar_pushed);
         }
         last_timestamp_lidar = frame.timestamp_seconds;
 
@@ -790,13 +793,23 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    p_mid360_preprocessor = std::make_unique<
-        fast_lio::core::Mid360Preprocessor>(
-            fast_lio::ros1::makeMid360PreprocessorConfig(
-                feature_extract_enabled,
-                preprocess_scan_lines,
-                preprocess_blind,
-                point_filter_num));
+    try
+    {
+        p_mid360_preprocessor = std::make_unique<
+            fast_lio::core::Mid360Preprocessor>(
+                fast_lio::ros1::makeMid360PreprocessorConfig(
+                    feature_extract_enabled,
+                    preprocess_scan_lines,
+                    preprocess_blind,
+                    point_filter_num));
+    }
+    catch (const std::invalid_argument &error)
+    {
+        ROS_FATAL(
+            "Invalid Mid-360 preprocessing configuration: %s",
+            error.what());
+        return 1;
+    }
     
     path.header.stamp    = ros::Time::now();
     path.header.frame_id ="camera_init";
