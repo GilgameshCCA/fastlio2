@@ -3,6 +3,50 @@
 #define RETURN0     0x00
 #define RETURN0AND1 0x10
 
+#ifdef FAST_LIO_LEGACY_BASELINE_TRACE
+namespace {
+std::size_t legacy_give_feature_calls = 0;
+std::size_t legacy_plane_judge_calls = 0;
+std::size_t legacy_end_extension_calls = 0;
+std::size_t legacy_blind_neighbor_skips = 0;
+std::size_t legacy_all_blind_returns = 0;
+}
+
+void fast_lio_legacy_trace_reset()
+{
+  legacy_give_feature_calls = 0;
+  legacy_plane_judge_calls = 0;
+  legacy_end_extension_calls = 0;
+  legacy_blind_neighbor_skips = 0;
+  legacy_all_blind_returns = 0;
+}
+
+std::size_t fast_lio_legacy_give_feature_calls()
+{
+  return legacy_give_feature_calls;
+}
+
+std::size_t fast_lio_legacy_plane_judge_calls()
+{
+  return legacy_plane_judge_calls;
+}
+
+std::size_t fast_lio_legacy_end_extension_calls()
+{
+  return legacy_end_extension_calls;
+}
+
+std::size_t fast_lio_legacy_blind_neighbor_skips()
+{
+  return legacy_blind_neighbor_skips;
+}
+
+std::size_t fast_lio_legacy_all_blind_returns()
+{
+  return legacy_all_blind_returns;
+}
+#endif
+
 Preprocess::Preprocess()
   :feature_enabled(0), lidar_type(AVIA), blind(0.01), point_filter_num(1)
 {
@@ -11,7 +55,7 @@ Preprocess::Preprocess()
   SCAN_RATE = 10;
   group_size = 8;
   disA = 0.01;
-  disA = 0.1; // B?
+  disB = 0.1;
   p2l_ratio = 225;
   limit_maxmid =6.25;
   limit_midmin =6.25;
@@ -24,6 +68,9 @@ Preprocess::Preprocess()
   smallp_intersect = 172.5;
   smallp_ratio = 1.2;
   given_offset_time = false;
+  vx = 0;
+  vy = 0;
+  vz = 0;
 
   jump_up_limit = cos(jump_up_limit/180*M_PI);
   jump_down_limit = cos(jump_down_limit/180*M_PI);
@@ -482,6 +529,9 @@ void Preprocess::sim_handler(const sensor_msgs::PointCloud2::ConstPtr &msg) {
 
 void Preprocess::give_feature(pcl::PointCloud<PointType> &pl, vector<orgtype> &types)
 {
+#ifdef FAST_LIO_LEGACY_BASELINE_TRACE
+  ++legacy_give_feature_calls;
+#endif
   int plsize = pl.size();
   int plsize2;
   if(plsize == 0)
@@ -491,9 +541,16 @@ void Preprocess::give_feature(pcl::PointCloud<PointType> &pl, vector<orgtype> &t
   }
   uint head = 0;
 
-  while(types[head].range < blind)
+  while(head < types.size() && types[head].range < blind)
   {
     head++;
+  }
+  if(head == types.size())
+  {
+#ifdef FAST_LIO_LEGACY_BASELINE_TRACE
+    ++legacy_all_blind_returns;
+#endif
+    return;
   }
 
   // Surf
@@ -620,7 +677,10 @@ void Preprocess::give_feature(pcl::PointCloud<PointType> &pl, vector<orgtype> &t
     }
 
     Eigen::Vector3d vec_a(pl[i].x, pl[i].y, pl[i].z);
-    Eigen::Vector3d vecs[2];
+    Eigen::Vector3d vecs[2] = {
+      Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero()
+    };
+    bool neighbor_is_valid[2] = {false, false};
 
     for(int j=0; j<2; j++)
     {
@@ -632,6 +692,9 @@ void Preprocess::give_feature(pcl::PointCloud<PointType> &pl, vector<orgtype> &t
 
       if(types[i+m].range < blind)
       {
+#ifdef FAST_LIO_LEGACY_BASELINE_TRACE
+        ++legacy_blind_neighbor_skips;
+#endif
         if(types[i].range > inf_bound)
         {
           types[i].edj[j] = Nr_inf;
@@ -645,6 +708,7 @@ void Preprocess::give_feature(pcl::PointCloud<PointType> &pl, vector<orgtype> &t
 
       vecs[j] = Eigen::Vector3d(pl[i+m].x, pl[i+m].y, pl[i+m].z);
       vecs[j] = vecs[j] - vec_a;
+      neighbor_is_valid[j] = true;
       
       types[i].angle[j] = vec_a.dot(vecs[j]) / vec_a.norm() / vecs[j].norm();
       if(types[i].angle[j] < jump_up_limit)
@@ -657,7 +721,10 @@ void Preprocess::give_feature(pcl::PointCloud<PointType> &pl, vector<orgtype> &t
       }
     }
 
-    types[i].intersect = vecs[Prev].dot(vecs[Next]) / vecs[Prev].norm() / vecs[Next].norm();
+    if(neighbor_is_valid[Prev] && neighbor_is_valid[Next])
+    {
+      types[i].intersect = vecs[Prev].dot(vecs[Next]) / vecs[Prev].norm() / vecs[Next].norm();
+    }
     if(types[i].edj[Prev]==Nr_nor && types[i].edj[Next]==Nr_zero && types[i].dista>0.0225 && types[i].dista>4*types[i-1].dista)
     {
       if(types[i].intersect > cos160)
@@ -754,7 +821,7 @@ void Preprocess::give_feature(pcl::PointCloud<PointType> &pl, vector<orgtype> &t
     
       if(j == uint(last_surface+point_filter_num-1))
       {
-        PointType ap;
+        PointType ap{};
         ap.x = pl[j].x;
         ap.y = pl[j].y;
         ap.z = pl[j].z;
@@ -773,7 +840,7 @@ void Preprocess::give_feature(pcl::PointCloud<PointType> &pl, vector<orgtype> &t
       }
       if(last_surface != -1)
       {
-        PointType ap;
+        PointType ap{};
         for(uint k=last_surface; k<j; k++)
         {
           ap.x += pl[k].x;
@@ -805,11 +872,14 @@ void Preprocess::pub_func(PointCloudXYZI &pl, const ros::Time &ct)
 
 int Preprocess::plane_judge(const PointCloudXYZI &pl, vector<orgtype> &types, uint i_cur, uint &i_nex, Eigen::Vector3d &curr_direct)
 {
+#ifdef FAST_LIO_LEGACY_BASELINE_TRACE
+  ++legacy_plane_judge_calls;
+#endif
   double group_dis = disA*types[i_cur].range + disB;
   group_dis = group_dis * group_dis;
   // i_nex = i_cur;
 
-  double two_dis;
+  double two_dis = 0;
   vector<double> disarr;
   disarr.reserve(20);
 
@@ -843,9 +913,17 @@ int Preprocess::plane_judge(const PointCloudXYZI &pl, vector<orgtype> &types, ui
     disarr.push_back(types[i_nex].dista);
     i_nex++;
   }
+  if(i_nex >= pl.size())
+  {
+#ifdef FAST_LIO_LEGACY_BASELINE_TRACE
+    ++legacy_end_extension_calls;
+#endif
+    i_nex = pl.size() - 1;
+  }
 
   double leng_wid = 0;
-  double v1[3], v2[3];
+  double v1[3] = {0, 0, 0};
+  double v2[3] = {0, 0, 0};
   for(uint j=i_cur+1; j<i_nex; j++)
   {
     if((j >= pl.size()) || (i_cur >= pl.size())) break;

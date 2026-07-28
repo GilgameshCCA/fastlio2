@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 2.8.3)
 project(fast_lio)
 
+option(FAST_LIO_BUILD_LEGACY_BASELINE "Build the temporary legacy Mid-360 baseline generator" OFF)
+
 SET(CMAKE_BUILD_TYPE "Debug")
 
 ADD_COMPILE_OPTIONS(-std=c++14 )
@@ -87,3 +89,29 @@ catkin_package(
 add_executable(fastlio_mapping src/laserMapping.cpp include/ikd-Tree/ikd_Tree.cpp src/preprocess.cpp)
 target_link_libraries(fastlio_mapping ${catkin_LIBRARIES} ${PCL_LIBRARIES} ${PYTHON_LIBRARIES})
 target_include_directories(fastlio_mapping PRIVATE ${PYTHON_INCLUDE_DIRS})
+
+if(FAST_LIO_BUILD_LEGACY_BASELINE)
+  add_executable(mid360_preprocessor_legacy_test
+    test/legacy_mid360_preprocessor_baseline.cpp
+    src/preprocess.cpp
+  )
+  add_dependencies(mid360_preprocessor_legacy_test
+    ${${PROJECT_NAME}_EXPORTED_TARGETS}
+    ${catkin_EXPORTED_TARGETS}
+  )
+  target_include_directories(mid360_preprocessor_legacy_test PRIVATE src)
+  target_compile_definitions(mid360_preprocessor_legacy_test PRIVATE
+    FAST_LIO_LEGACY_BASELINE_TRACE
+  )
+  target_compile_options(mid360_preprocessor_legacy_test PRIVATE
+    -fsanitize=address,undefined
+    -fno-omit-frame-pointer
+  )
+  set_property(TARGET mid360_preprocessor_legacy_test APPEND_STRING
+    PROPERTY LINK_FLAGS " -fsanitize=address,undefined -fno-omit-frame-pointer"
+  )
+  target_link_libraries(mid360_preprocessor_legacy_test
+    ${catkin_LIBRARIES}
+    ${PCL_LIBRARIES}
+  )
+endif()
