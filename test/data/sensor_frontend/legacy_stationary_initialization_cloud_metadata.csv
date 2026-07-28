@@ -1,0 +1,17 @@
+snapshot_index,sync_index,event_index,cloud_kind,cloud_scope,cloud_index,source_frame_id,header_sequence,header_stamp,header_frame_id,width,height,is_dense,origin_x,origin_y,origin_z,origin_w,orientation_x,orientation_y,orientation_z,orientation_w,point_count
+1,0,3,input,group,0,frame_0,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+1,0,3,input,frontend_queue,0,frame_0,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+1,0,3,input,frontend_pending,0,frame_0,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+2,1,5,input,group,0,frame_0,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+3,2,9,input,group,0,frame_1,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+3,2,9,output,processor,0,frame_1,0,0,,0,0,1,0,0,0,0,0,0,0,1,0
+4,3,13,input,group,0,frame_2,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+4,3,13,output,processor,0,frame_2,0,0,,0,0,1,0,0,0,0,0,0,0,1,0
+5,4,17,input,group,0,frame_3,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+5,4,17,output,processor,0,frame_3,0,0,,0,0,1,0,0,0,0,0,0,0,1,0
+6,5,21,input,group,0,frame_4,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+6,5,21,output,processor,0,frame_4,0,0,,0,0,1,0,0,0,0,0,0,0,1,0
+7,6,25,input,group,0,frame_5,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+7,6,25,output,processor,0,frame_5,0,0,,0,0,1,0,0,0,0,0,0,0,1,0
+8,7,31,input,group,0,frame_6,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+8,7,31,output,processor,0,frame_6,0,0,,4,1,1,0,0,0,0,0,0,0,1,4

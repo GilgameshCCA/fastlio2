@@ -305,6 +305,139 @@ if(FAST_LIO_BUILD_ROS1)
     Threads::Threads
   )
   if(FAST_LIO_BUILD_TESTS)
+    add_executable(legacy_sensor_frontend_characterization_test
+      test/legacy_sensor_frontend_characterization_test.cpp
+      test/legacy_sensor_frontend_harness.cpp
+      test/legacy_sensor_frontend_legacy_bridge.cpp
+      include/ikd-Tree/ikd_Tree.cpp
+    )
+    add_dependencies(legacy_sensor_frontend_characterization_test
+      ${${PROJECT_NAME}_EXPORTED_TARGETS}
+      ${catkin_EXPORTED_TARGETS}
+    )
+    target_include_directories(
+      legacy_sensor_frontend_characterization_test PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/include
+      ${catkin_INCLUDE_DIRS}
+      ${EIGEN3_INCLUDE_DIR}
+      ${PCL_INCLUDE_DIRS}
+      ${PYTHON_INCLUDE_DIRS}
+      ${MATPLOTLIB_CPP_INCLUDE_DIRS}
+    )
+    target_compile_definitions(
+      legacy_sensor_frontend_characterization_test PRIVATE
+      MP_PROC_NUM=${FAST_LIO_MP_PROC_NUM}
+    )
+    if(FAST_LIO_MP_ENABLED)
+      target_compile_definitions(
+        legacy_sensor_frontend_characterization_test PRIVATE MP_EN)
+    endif()
+    target_compile_options(
+      legacy_sensor_frontend_characterization_test PRIVATE
+      -O3
+      -fexceptions
+    )
+    target_link_libraries(
+      legacy_sensor_frontend_characterization_test PRIVATE
+      fast_lio_ros1_mid360_adapter
+      fast_lio_ros1_runtime_paths
+      OpenMP::OpenMP_CXX
+      ${catkin_LIBRARIES}
+      ${PCL_LIBRARIES}
+      ${PYTHON_LIBRARIES}
+      Threads::Threads
+    )
+    fast_lio_enable_sanitizers(
+      legacy_sensor_frontend_characterization_test)
+
+    add_executable(legacy_reference_fixture_runner
+      test/legacy_reference_fixture_runner.cpp
+      test/legacy_reference_protocol.cpp
+      test/legacy_reference_csv.cpp
+      test/legacy_reference_tabular_output.cpp
+      test/legacy_reference_cloud_output.cpp
+      test/legacy_reference_output.cpp
+      test/legacy_reference_runtime.cpp
+      test/legacy_sensor_frontend_legacy_bridge.cpp
+      include/ikd-Tree/ikd_Tree.cpp
+    )
+    add_dependencies(legacy_reference_fixture_runner
+      ${${PROJECT_NAME}_EXPORTED_TARGETS}
+      ${catkin_EXPORTED_TARGETS}
+    )
+    target_include_directories(
+      legacy_reference_fixture_runner PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/include
+      ${catkin_INCLUDE_DIRS}
+      ${EIGEN3_INCLUDE_DIR}
+      ${PCL_INCLUDE_DIRS}
+      ${PYTHON_INCLUDE_DIRS}
+      ${MATPLOTLIB_CPP_INCLUDE_DIRS}
+    )
+    target_compile_definitions(
+      legacy_reference_fixture_runner PRIVATE
+      MP_PROC_NUM=${FAST_LIO_MP_PROC_NUM}
+    )
+    if(FAST_LIO_MP_ENABLED)
+      target_compile_definitions(
+        legacy_reference_fixture_runner PRIVATE MP_EN)
+    endif()
+    target_compile_options(
+      legacy_reference_fixture_runner PRIVATE
+      -O3
+      -g
+      -fexceptions
+      -fno-omit-frame-pointer
+    )
+    target_link_libraries(
+      legacy_reference_fixture_runner PRIVATE
+      fast_lio_ros1_mid360_adapter
+      fast_lio_ros1_runtime_paths
+      OpenMP::OpenMP_CXX
+      ${catkin_LIBRARIES}
+      ${PCL_LIBRARIES}
+      ${PYTHON_LIBRARIES}
+      Threads::Threads
+    )
+    fast_lio_enable_sanitizers(legacy_reference_fixture_runner)
+
+    add_executable(legacy_imu_behavior_audit_test
+      test/legacy_imu_behavior_audit_test.cpp
+    )
+    add_dependencies(legacy_imu_behavior_audit_test
+      ${${PROJECT_NAME}_EXPORTED_TARGETS}
+      ${catkin_EXPORTED_TARGETS}
+    )
+    target_include_directories(
+      legacy_imu_behavior_audit_test PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/include
+      ${catkin_INCLUDE_DIRS}
+      ${EIGEN3_INCLUDE_DIR}
+      ${PCL_INCLUDE_DIRS}
+    )
+    target_compile_definitions(
+      legacy_imu_behavior_audit_test PRIVATE
+      MP_PROC_NUM=${FAST_LIO_MP_PROC_NUM}
+    )
+    if(FAST_LIO_MP_ENABLED)
+      target_compile_definitions(
+        legacy_imu_behavior_audit_test PRIVATE MP_EN)
+    endif()
+    target_compile_options(
+      legacy_imu_behavior_audit_test PRIVATE
+      -O0
+      -g
+      -fno-omit-frame-pointer
+    )
+    target_link_libraries(
+      legacy_imu_behavior_audit_test PRIVATE
+      OpenMP::OpenMP_CXX
+      ${catkin_LIBRARIES}
+      ${PCL_LIBRARIES}
+      Threads::Threads
+    )
+    fast_lio_enable_sanitizers(legacy_imu_behavior_audit_test)
+
     # Registers one existing test command with catkin's xUnit pipeline.
     # COMMAND and DEPENDENCIES are required; WORKING_DIRECTORY is optional.
     # Configuration fails on missing or unknown arguments.
@@ -366,6 +499,17 @@ if(FAST_LIO_BUILD_ROS1)
       DEPENDENCIES mid360_message_adapter_test
       WORKING_DIRECTORY
         "${CMAKE_CURRENT_SOURCE_DIR}/test/data/mid360_preprocessor"
+    )
+    fast_lio_add_catkin_xunit_test(
+      legacy_sensor_frontend_characterization_test
+      COMMAND
+        "bash \"${CMAKE_CURRENT_SOURCE_DIR}/test/run_legacy_frontend_characterization.sh\" \"$<TARGET_FILE:legacy_sensor_frontend_characterization_test>\" \"$<TARGET_FILE:legacy_imu_behavior_audit_test>\" \"$<TARGET_FILE:legacy_reference_fixture_runner>\" \"${CMAKE_CURRENT_BINARY_DIR}\""
+      DEPENDENCIES
+        legacy_sensor_frontend_characterization_test
+        legacy_imu_behavior_audit_test
+        legacy_reference_fixture_runner
+      WORKING_DIRECTORY
+        "${CMAKE_CURRENT_SOURCE_DIR}/test/data/sensor_frontend"
     )
     fast_lio_add_catkin_xunit_test(
       ros1_node_startup_test

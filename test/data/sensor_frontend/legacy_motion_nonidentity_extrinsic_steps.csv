@@ -1,0 +1,9 @@
+sync_index,event_index,event_epoch_id,expected_action,actual_action,expected_output_written,ready,lidar_selected,processor_called,legacy_output_written,processor_call_index,group_frame_id,group_epoch_valid,group_epoch_id,lidar_begin_time,lidar_end_time,group_imu_count,group_point_count,before_first_scan,before_first_lidar_valid,before_first_lidar_time,before_processor_call_count,before_processor_received_group,before_fault_latched,after_first_scan,after_first_lidar_valid,after_first_lidar_time,after_processor_call_count,after_processor_received_group,after_fault_latched
+0,4,0,first_scan_continue,first_scan_continue,0,1,1,0,0,-1,frame_0,1,0,20,20.02,2,4,1,0,0,0,0,0,0,1,20,0,0,0
+1,8,0,processor_called,processor_called,0,1,1,1,0,0,frame_1,1,0,20.02,20.039999999999999,2,4,0,1,20,0,0,0,0,1,20,1,1,0
+2,12,0,processor_called,processor_called,0,1,1,1,0,1,frame_2,1,0,20.039999999999999,20.059999999999999,2,4,0,1,20,1,1,0,0,1,20,2,1,0
+3,16,0,processor_called,processor_called,0,1,1,1,0,2,frame_3,1,0,20.059999999999999,20.079999999999998,2,4,0,1,20,2,1,0,0,1,20,3,1,0
+4,20,0,processor_called,processor_called,0,1,1,1,0,3,frame_4,1,0,20.079999999999998,20.099999999999998,2,4,0,1,20,3,1,0,0,1,20,4,1,0
+5,24,0,processor_called,processor_called,0,1,1,1,0,4,frame_5,1,0,20.100000000000001,20.120000000000001,2,4,0,1,20,4,1,0,0,1,20,5,1,0
+6,30,0,processor_called,processor_called,1,1,1,1,1,5,frame_6,1,0,20.120000000000001,20.16,4,4,0,1,20,5,1,0,0,1,20,6,1,0
+7,36,0,processor_called,processor_called,1,1,1,1,1,6,frame_7,1,0,20.16,20.199999999999999,4,4,0,1,20,6,1,0,0,1,20,7,1,0

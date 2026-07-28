@@ -1,0 +1,88 @@
+schema	fast_lio_legacy_reference_v1
+case	legacy_stationary_initialization	legacy_equivalence
+preprocess	0	4	0.5	1
+time	0	0
+capacity	20	80000	400000	1000
+imu_noise	0.1	0.1	0.1	0.1	0.1	0.1	0.0001	0.0001	0.0001	0.0001	0.0001	0.0001
+extrinsic	0	0	0	1	0	0	0	1	0	0	0	1
+process_noise_diagonal	0.0001	0.0001	0.0001	0.0001	0.0001	0.0001	0.00001	0.00001	0.00001	0.00001	0.00001	0.00001
+initial_state	0	0	0	1	0	0	0	1	0	0	0	1	1	0	0	0	1	0	0	0	1	0	0	0	0	0	0	0	0	0	0	0	0	0	0	-9.809
+initial_covariance_diagonal	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1
+initial_frontend	0	0	0	0	0	0	0	0	0	0	0	0	0	0	0
+initial_processor	1	1	1	0	0	-1	0	0	0	0	0	0	0	0	0	0	0	0	0	0
+initial_coordinator	1	0	0	0	0	0
+event_lidar	0	frame_0	10	5
+point	0	1	0	0	1	0	0	0
+point	1	1.1	0.1	0	10	0	0	2000000
+point	2	1.2	0	0.1	20	0	0	7000000
+point	3	1.3	-0.1	0.05	30	0	0	13000000
+point	4	1.4	0.2	-0.05	40	0	0	20000000
+expected_preprocessed	4	1	2	3	4
+event_imu	1	imu_0	10.005	0	0	-9.81	0	0	0
+event_imu	2	imu_1	10.015	0	0	-9.81	0	0	0
+event_sync	3	not_ready	0
+event_imu	4	imu_2	10.025	0	0	-9.81	0	0	0
+event_sync	5	first_scan_continue	0
+event_lidar	6	frame_1	10.02	5
+point	0	1	0	0	1	0	0	0
+point	1	1.11	0.1	0	11	0	0	2000000
+point	2	1.21	0	0.1	21	0	0	7000000
+point	3	1.31	-0.1	0.05	31	0	0	13000000
+point	4	1.41	0.2	-0.05	41	0	0	20000000
+expected_preprocessed	4	1	2	3	4
+event_imu	7	imu_3	10.035	0	0	-9.81	0	0	0
+event_imu	8	imu_4	10.045	0	0	-9.81	0	0	0
+event_sync	9	processor_called	0
+event_lidar	10	frame_2	10.04	5
+point	0	1	0	0	1	0	0	0
+point	1	1.12	0.1	0	12	0	0	2000000
+point	2	1.22	0	0.1	22	0	0	7000000
+point	3	1.32	-0.1	0.05	32	0	0	13000000
+point	4	1.42	0.2	-0.05	42	0	0	20000000
+expected_preprocessed	4	1	2	3	4
+event_imu	11	imu_5	10.055	0	0	-9.81	0	0	0
+event_imu	12	imu_6	10.065	0	0	-9.81	0	0	0
+event_sync	13	processor_called	0
+event_lidar	14	frame_3	10.06	5
+point	0	1	0	0	1	0	0	0
+point	1	1.13	0.1	0	13	0	0	2000000
+point	2	1.23	0	0.1	23	0	0	7000000
+point	3	1.33	-0.1	0.05	33	0	0	13000000
+point	4	1.43	0.2	-0.05	43	0	0	20000000
+expected_preprocessed	4	1	2	3	4
+event_imu	15	imu_7	10.075	0	0	-9.81	0	0	0
+event_imu	16	imu_8	10.085	0	0	-9.81	0	0	0
+event_sync	17	processor_called	0
+event_lidar	18	frame_4	10.08	5
+point	0	1	0	0	1	0	0	0
+point	1	1.14	0.1	0	14	0	0	2000000
+point	2	1.24	0	0.1	24	0	0	7000000
+point	3	1.34	-0.1	0.05	34	0	0	13000000
+point	4	1.44	0.2	-0.05	44	0	0	20000000
+expected_preprocessed	4	1	2	3	4
+event_imu	19	imu_9	10.095	0	0	-9.81	0	0	0
+event_imu	20	imu_10	10.105	0	0	-9.81	0	0	0
+event_sync	21	processor_called	0
+event_lidar	22	frame_5	10.1	5
+point	0	1	0	0	1	0	0	0
+point	1	1.15	0.1	0	15	0	0	2000000
+point	2	1.25	0	0.1	25	0	0	7000000
+point	3	1.35	-0.1	0.05	35	0	0	13000000
+point	4	1.45	0.2	-0.05	45	0	0	20000000
+expected_preprocessed	4	1	2	3	4
+event_imu	23	imu_11	10.115	0	0	-9.81	0	0	0
+event_imu	24	imu_12	10.125	0	0	-9.81	0	0	0
+event_sync	25	processor_called	0
+event_lidar	26	frame_6	10.12	5
+point	0	1	0	0	1	0	0	0
+point	1	1.26	-0.1	0.1	16	0	0	1000000
+point	2	1.36	0.2	-0.1	26	0	0	7000000
+point	3	1.46	-0.2	0.15	36	0	0	13000000
+point	4	1.56	0.3	-0.15	46	0	0	40000000
+expected_preprocessed	4	1	2	3	4
+event_imu	27	imu_13	10.135	0	0	-9.81	0	0	0
+event_imu	28	imu_14	10.145	0	0	-9.81	0	0	0
+event_imu	29	imu_15	10.155	0	0	-9.81	0	0	0
+event_imu	30	imu_16	10.165	0	0	-9.81	0	0	0
+event_sync	31	processor_called	1
+end

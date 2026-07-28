@@ -1,0 +1,821 @@
+{
+  "schema_version": 1,
+  "legacy_source": {
+    "phase2_start_commit": "30bb2fc16b3a0c13863c35e561ddcaaa32b67a84",
+    "baseline_source_sha256": "798c57447f296ab3b366d8f458c5a13cc567e91cbba89ac3b53d9b4bcc22a27f",
+    "stabilized_source_sha256": "8010c6c92dbfb4c4db80e5d533ffb7232d8454c26e8287aa24037f25edac7727",
+    "stabilization_patch_sha256": "86e4b700fb4a83b9b8a8ad0c4b7f9c6a96439dc092b757ad4c1b7d7b3d161c8f",
+    "source_mode": "100644"
+  },
+  "fixture_format": {
+    "encoding": "UTF-8",
+    "line_endings": "LF",
+    "locale": "C",
+    "float_precision": "max_digits10"
+  },
+  "comparison_tolerances": {
+    "group_time_and_imu_absolute": 1e-12,
+    "ekf_absolute": 1e-09,
+    "point_absolute": 1e-06
+  },
+  "capacity_defaults": {
+    "lidar_frames_including_pending": 20,
+    "points_per_frame": 80000,
+    "points_including_pending": 400000,
+    "imu_samples": 1000,
+    "ros_parameters_added": false
+  },
+  "max_raw_imu_interval_seconds": 0.020001,
+  "d2_expected_file": "d2_contract_expected.csv",
+  "cases": [
+    {
+      "id": "legacy_stationary_initialization",
+      "oracle_kind": "legacy_equivalence",
+      "decision_ids": [
+        "D2-4",
+        "D2-6",
+        "D2-8"
+      ],
+      "legacy_driver": "real_ros1_frontend_and_imu_process",
+      "input_file": "legacy_stationary_initialization.input.tsv",
+      "expected_files": [
+        "legacy_stationary_initialization_steps.csv",
+        "legacy_stationary_initialization_group_imus.csv",
+        "legacy_stationary_initialization_ekf_states.csv",
+        "legacy_stationary_initialization_ekf_covariances.csv",
+        "legacy_stationary_initialization_points.csv",
+        "legacy_stationary_initialization_cloud_metadata.csv",
+        "legacy_stationary_initialization_frontend_states.csv"
+      ]
+    },
+    {
+      "id": "legacy_motion_nonidentity_extrinsic",
+      "oracle_kind": "legacy_equivalence",
+      "decision_ids": [
+        "D2-4",
+        "D2-6",
+        "D2-8"
+      ],
+      "legacy_driver": "real_ros1_frontend_and_imu_process",
+      "input_file": "legacy_motion_nonidentity_extrinsic.input.tsv",
+      "expected_files": [
+        "legacy_motion_nonidentity_extrinsic_steps.csv",
+        "legacy_motion_nonidentity_extrinsic_group_imus.csv",
+        "legacy_motion_nonidentity_extrinsic_ekf_states.csv",
+        "legacy_motion_nonidentity_extrinsic_ekf_covariances.csv",
+        "legacy_motion_nonidentity_extrinsic_points.csv",
+        "legacy_motion_nonidentity_extrinsic_cloud_metadata.csv",
+        "legacy_motion_nonidentity_extrinsic_frontend_states.csv"
+      ]
+    },
+    {
+      "id": "capacity_exact_limits",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-1"
+      ],
+      "initial_state": {
+        "profile": "startup",
+        "pending": false,
+        "epoch_id": 0
+      },
+      "events": [
+        {
+          "kind": "fill_to_limits",
+          "lidar_frames_including_pending": 20,
+          "points_per_frame": 80000,
+          "points_including_pending": 400000,
+          "imu_samples": 1000
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "limits_accepted_inclusive",
+          "value": true
+        },
+        {
+          "key": "pending_counts_toward_lidar_and_points",
+          "value": true
+        },
+        {
+          "key": "new_ros_parameters",
+          "value": []
+        }
+      ]
+    },
+    {
+      "id": "lidar_overflow_policy",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-1",
+        "D2-2",
+        "D2-5"
+      ],
+      "initial_state": {
+        "profile": "frontend_full_with_pending",
+        "processor_received_group": true,
+        "epoch_id": 7
+      },
+      "events": [
+        {
+          "kind": "push_lidar_capacity",
+          "point_count": 20000,
+          "fits_after_oldest_eviction": true
+        },
+        {
+          "kind": "push_lidar_capacity",
+          "point_count": 80001
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "pending_preserved",
+          "value": true
+        },
+        {
+          "key": "eviction_unit",
+          "value": "oldest_complete_unprocessed_frame"
+        },
+        {
+          "key": "oversize_trigger",
+          "value": "rejected"
+        },
+        {
+          "key": "post_start_eviction_or_rejection",
+          "value": "X"
+        },
+        {
+          "key": "imu_trim_anchor",
+          "value": "last_successfully_removed_group_end"
+        },
+        {
+          "key": "imu_needed_by_next_frame_preserved",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "imu_1001_new_epoch",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-3",
+        "D2-5"
+      ],
+      "initial_state": {
+        "profile": "imu_queue_at_1000",
+        "processor_received_group": true,
+        "epoch_id": 3
+      },
+      "events": [
+        {
+          "kind": "push_imu",
+          "ordinal": 1001,
+          "raw_time_seconds": 20.0
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "frontend_action",
+          "value": "F"
+        },
+        {
+          "key": "epoch_id",
+          "value": 4
+        },
+        {
+          "key": "new_epoch_first_imu_ordinal",
+          "value": 1001
+        },
+        {
+          "key": "old_frontend_state_cleared_atomically",
+          "value": true
+        },
+        {
+          "key": "coordinator_action",
+          "value": "X"
+        },
+        {
+          "key": "configuration_preserved_across_epoch",
+          "value": true
+        },
+        {
+          "key": "cumulative_counters_preserved_across_epoch",
+          "value": true
+        },
+        {
+          "key": "trigger_invocation_count",
+          "value": 1
+        },
+        {
+          "key": "trigger_reason",
+          "value": "imu_capacity"
+        }
+      ]
+    },
+    {
+      "id": "raw_time_and_gap_boundaries",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-4"
+      ],
+      "initial_state": {
+        "profile": "fixed_offset",
+        "fixed_offset_seconds": 0.25,
+        "epoch_id": 1
+      },
+      "events": [
+        {
+          "kind": "push_equal_raw_imu_time",
+          "delta_seconds": 0.0
+        },
+        {
+          "kind": "push_imu_gap",
+          "delta_seconds": 0.020001
+        },
+        {
+          "kind": "push_imu_gap",
+          "delta_seconds": 0.0200010001
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "equal_raw_time",
+          "value": "accepted_same_epoch"
+        },
+        {
+          "key": "closed_gap_boundary_seconds",
+          "value": 0.020001
+        },
+        {
+          "key": "greater_gap_action",
+          "value": "F"
+        },
+        {
+          "key": "fixed_corrected_formula",
+          "value": "raw-fixed_offset"
+        },
+        {
+          "key": "other_F_clears_auto_offset",
+          "value": true
+        },
+        {
+          "key": "other_F_returns_to_fixed_mode",
+          "value": true
+        },
+        {
+          "key": "gap_trigger_imu_is_new_epoch_first_sample",
+          "value": true
+        },
+        {
+          "key": "gap_trigger_imu_corrected_formula",
+          "value": "raw-fixed_offset"
+        }
+      ]
+    },
+    {
+      "id": "self_sync_epoch_reset",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-4",
+        "D2-5"
+      ],
+      "initial_state": {
+        "profile": "self_sync_not_established",
+        "processor_received_group": false,
+        "epoch_id": 0
+      },
+      "events": [
+        {
+          "kind": "push_lidar_self_sync",
+          "raw_time_seconds": 101.0,
+          "latest_corrected_imu_time_seconds": 100.0
+        },
+        {
+          "kind": "push_lidar_self_sync",
+          "raw_time_seconds": 101.000000001,
+          "latest_corrected_imu_time_seconds": 100.0
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "exact_one_second_establishes",
+          "value": false
+        },
+        {
+          "key": "greater_than_one_second_action",
+          "value": "F"
+        },
+        {
+          "key": "auto_offset_formula",
+          "value": "lidar_raw+0.1-latest_corrected_imu"
+        },
+        {
+          "key": "corrected_formula_after_establishment",
+          "value": "raw+auto_offset"
+        },
+        {
+          "key": "trigger_lidar_is_new_epoch_first_frame",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "pause_same_epoch",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-4",
+        "D2-5"
+      ],
+      "initial_state": {
+        "profile": "processing_started",
+        "processor_received_group": true,
+        "epoch_id": 4
+      },
+      "events": [
+        {
+          "kind": "transport_pause"
+        },
+        {
+          "kind": "resume",
+          "raw_times_monotonic": true,
+          "max_adjacent_imu_interval_seconds": 0.02
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "pause_result",
+          "value": "not_ready"
+        },
+        {
+          "key": "epoch_id_after_resume",
+          "value": 4
+        },
+        {
+          "key": "processor_state_preserved",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "post_start_fault_latch",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-5"
+      ],
+      "initial_state": {
+        "profile": "processing_started",
+        "processor_received_group": true,
+        "fault_latched": false
+      },
+      "events": [
+        {
+          "kind": "parameterized_discontinuity",
+          "variants": [
+            "epoch_interrupt",
+            "input_rejection",
+            "input_eviction",
+            "capacity_discontinuity",
+            "rollback",
+            "imu_gap",
+            "processor_fault",
+            "group_epoch_mismatch",
+            "processed_end_missing",
+            "processed_end_mismatch"
+          ]
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "coordinator_action_each_variant",
+          "value": "X"
+        },
+        {
+          "key": "next_group_fetch_allowed",
+          "value": false
+        },
+        {
+          "key": "ekf_and_map_objects_preserved",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "no_production_c",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-5"
+      ],
+      "initial_state": {
+        "profile": "interface_inspection"
+      },
+      "events": [
+        {
+          "kind": "inspect_public_and_internal_interfaces"
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "production_c_route_count",
+          "value": 0
+        },
+        {
+          "key": "runtime_reset_api_count",
+          "value": 0
+        },
+        {
+          "key": "boundary_imu_or_resume_time_result_fields",
+          "value": []
+        }
+      ]
+    },
+    {
+      "id": "imu_initial_state_threshold",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-6"
+      ],
+      "initial_state": {
+        "profile": "processor_fresh",
+        "previous_imu_present": false,
+        "previous_lidar_end_present": false
+      },
+      "events": [
+        {
+          "kind": "initialize_with_valid_imu_samples",
+          "cumulative_sample_count": 10
+        },
+        {
+          "kind": "next_valid_group"
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "mean_acc",
+          "value": [
+            0.0,
+            0.0,
+            -1.0
+          ]
+        },
+        {
+          "key": "mean_gyr_angvel_last_acc_s_last",
+          "value": "all_zero"
+        },
+        {
+          "key": "initial_covariance_defaults",
+          "value": {
+            "acc": 0.1,
+            "gyr": 0.1,
+            "acc_bias": 0.0001,
+            "gyr_bias": 0.0001
+          }
+        },
+        {
+          "key": "tenth_sample_group_result",
+          "value": "initializing"
+        },
+        {
+          "key": "tenth_sample_processed_end_valid",
+          "value": false
+        },
+        {
+          "key": "next_group_first_possible_result",
+          "value": "propagated_to_end"
+        }
+      ]
+    },
+    {
+      "id": "imu_valid_single_and_empty_cloud",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-6"
+      ],
+      "initial_state": {
+        "profile": "processor_initialized_with_anchors",
+        "previous_imu_present": true,
+        "previous_lidar_end_present": true
+      },
+      "events": [
+        {
+          "kind": "process_group",
+          "current_imu_samples": 1,
+          "retained_pair_valid": true,
+          "pair_dt_seconds": 0.0,
+          "lidar_pointer_present": true,
+          "lidar_point_count": 0
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "result",
+          "value": "propagated_to_end"
+        },
+        {
+          "key": "dt_zero_legal",
+          "value": true
+        },
+        {
+          "key": "anchors_updated",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "imu_fault_preflight",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-6"
+      ],
+      "initial_state": {
+        "profile": "snapshot_for_no_mutation_check"
+      },
+      "events": [
+        {
+          "kind": "parameterized_processor_input",
+          "variants": [
+            "empty_imu",
+            "null_lidar",
+            "missing_previous_imu",
+            "missing_previous_lidar_end",
+            "nonfinite_time",
+            "nonfinite_imu",
+            "nonfinite_configuration",
+            "negative_covariance_configuration",
+            "lidar_end_before_begin",
+            "zero_mean_acceleration",
+            "no_valid_interval_after_prepend"
+          ]
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "result_each_variant",
+          "value": "fault"
+        },
+        {
+          "key": "processed_end_valid_each_variant",
+          "value": false
+        },
+        {
+          "key": "processor_ekf_cache_output_unchanged_for_preflight_faults",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "equal_end_current_group",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-7"
+      ],
+      "initial_state": {
+        "profile": "frontend_ready",
+        "lidar_end_time_seconds": 30.1
+      },
+      "events": [
+        {
+          "kind": "group_with_queue_front_equal_imu",
+          "corrected_imu_time_seconds": 30.1
+        },
+        {
+          "kind": "group_with_earlier_then_equal_imu",
+          "corrected_imu_times_seconds": [
+            30.05,
+            30.1
+          ]
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "queue_front_equal_owner",
+          "value": "current_group"
+        },
+        {
+          "key": "earlier_then_equal_owner",
+          "value": "current_group"
+        }
+      ]
+    },
+    {
+      "id": "stable_equal_offsets",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-8"
+      ],
+      "initial_state": {
+        "profile": "point_sequence"
+      },
+      "events": [
+        {
+          "kind": "sort_offsets",
+          "offsets_ms": [
+            2.0,
+            1.0,
+            3.0,
+            1.0,
+            0.0,
+            1.0
+          ],
+          "identities": [
+            20,
+            10,
+            30,
+            11,
+            0,
+            12
+          ]
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "sorted_equal_identity_order",
+          "value": [
+            10,
+            11,
+            12
+          ]
+        },
+        {
+          "key": "algorithm",
+          "value": "stable_sort_by_offset"
+        }
+      ]
+    },
+    {
+      "id": "imu_txt_removed",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-9"
+      ],
+      "initial_state": {
+        "profile": "initialization_about_to_finish",
+        "runtime_output_directory": "writable"
+      },
+      "events": [
+        {
+          "kind": "finish_imu_initialization"
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "imu_txt_created",
+          "value": false
+        },
+        {
+          "key": "core_or_ros1_imu_log_path_field",
+          "value": false
+        },
+        {
+          "key": "canonical_interface_difference",
+          "value": "D2-9"
+        }
+      ]
+    },
+    {
+      "id": "same_spin_event_priority",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-4",
+        "D2-5"
+      ],
+      "initial_state": {
+        "profile": "processing_started",
+        "epoch_id": 8
+      },
+      "events": [
+        {
+          "kind": "same_spin_once",
+          "frontend_events": [
+            "imu_gap_F",
+            "input_rejection_X"
+          ]
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "events_counted_separately",
+          "value": true
+        },
+        {
+          "key": "latest_epoch_retained",
+          "value": true
+        },
+        {
+          "key": "final_action",
+          "value": "X"
+        }
+      ]
+    },
+    {
+      "id": "startup_selfsync_window",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-5",
+        "D2-6"
+      ],
+      "initial_state": {
+        "profile": "startup",
+        "processor_received_group": false
+      },
+      "events": [
+        {
+          "kind": "self_sync_F_before_processor_group"
+        },
+        {
+          "kind": "first_processor_group",
+          "result": "initializing"
+        },
+        {
+          "kind": "self_sync_F_after_initializing"
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "first_F_allowed_to_continue",
+          "value": true
+        },
+        {
+          "key": "initializing_closes_startup_window",
+          "value": true
+        },
+        {
+          "key": "later_F_coordinator_action",
+          "value": "X"
+        }
+      ]
+    },
+    {
+      "id": "nonfinite_preflight",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-4",
+        "D2-6"
+      ],
+      "initial_state": {
+        "profile": "finite_snapshot",
+        "processor_received_group": true
+      },
+      "events": [
+        {
+          "kind": "parameterized_nonfinite_input",
+          "variants": [
+            "raw_imu_time_nan",
+            "raw_imu_time_positive_infinity",
+            "lidar_time_negative_infinity",
+            "imu_acceleration_nan",
+            "imu_angular_velocity_positive_infinity",
+            "fixed_offset_nan",
+            "auto_offset_negative_infinity",
+            "imu_covariance_nan"
+          ]
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "rejected_before_state_mutation",
+          "value": true
+        },
+        {
+          "key": "rejection_counter_incremented",
+          "value": true
+        },
+        {
+          "key": "post_start_coordinator_action",
+          "value": "X"
+        }
+      ]
+    },
+    {
+      "id": "successful_processed_end",
+      "oracle_kind": "d2_contract_only",
+      "decision_ids": [
+        "D2-5",
+        "D2-6"
+      ],
+      "initial_state": {
+        "profile": "processor_initialized_with_anchors",
+        "epoch_id": 2
+      },
+      "events": [
+        {
+          "kind": "process_valid_group",
+          "lidar_end_time_seconds": 40.08
+        }
+      ],
+      "expected_assertions": [
+        {
+          "key": "result",
+          "value": "propagated_to_end"
+        },
+        {
+          "key": "processed_end_time_seconds",
+          "value": 40.08
+        },
+        {
+          "key": "anchors_commit_order",
+          "value": "after_successful_frame_end_predict"
+        }
+      ]
+    }
+  ]
+}

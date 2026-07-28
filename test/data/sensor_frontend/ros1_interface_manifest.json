@@ -1,0 +1,759 @@
+{
+  "schema_version": 1,
+  "legacy_source_commit": "30bb2fc16b3a0c13863c35e561ddcaaa32b67a84",
+  "scope": {
+    "package": "fast_lio",
+    "package_version": "0.0.0",
+    "ros_major": 1,
+    "application_interfaces_only": true,
+    "logs_inventory": "selected_compatibility_events_not_exhaustive",
+    "install_inventory": "logical_surfaces_with_generated_message_bindings_grouped_by_message_type",
+    "excluded": [
+      "roscpp automatic management interfaces",
+      "/rosout",
+      "RViz runtime interfaces",
+      "host names",
+      "process identifiers",
+      "absolute install prefixes",
+      "transitive dependency paths"
+    ],
+    "evidence": [
+      "static production source",
+      "package metadata",
+      "mapping_mid360.launch",
+      "gdb_debug_example.launch",
+      "config/mid360.yaml"
+    ]
+  },
+  "nodes": [
+    {
+      "package": "fast_lio",
+      "executable": "fastlio_mapping",
+      "default_name": "laserMapping",
+      "mapping_launch_name": "laserMapping",
+      "spinner": "ros::spinOnce",
+      "main_loop_rate_hz": 5000,
+      "compatibility": "preserve"
+    }
+  ],
+  "parameters": [
+    {
+      "name": "publish/path_en",
+      "type": "bool",
+      "code_default": true,
+      "mapping_launch_value": false,
+      "unit": "boolean"
+    },
+    {
+      "name": "publish/scan_publish_en",
+      "type": "bool",
+      "code_default": true,
+      "mapping_launch_value": true,
+      "unit": "boolean"
+    },
+    {
+      "name": "publish/dense_publish_en",
+      "type": "bool",
+      "code_default": true,
+      "mapping_launch_value": true,
+      "unit": "boolean"
+    },
+    {
+      "name": "publish/scan_bodyframe_pub_en",
+      "type": "bool",
+      "code_default": true,
+      "mapping_launch_value": true,
+      "unit": "boolean"
+    },
+    {
+      "name": "max_iteration",
+      "type": "int",
+      "code_default": 4,
+      "mapping_launch_value": 3,
+      "unit": "count"
+    },
+    {
+      "name": "map_file_path",
+      "type": "string",
+      "code_default": "",
+      "mapping_launch_value": "",
+      "unit": "path",
+      "legacy_usage": "read_but_unused"
+    },
+    {
+      "name": "common/lid_topic",
+      "type": "string",
+      "code_default": "/livox/lidar",
+      "mapping_launch_value": "/livox/lidar",
+      "unit": "topic"
+    },
+    {
+      "name": "common/imu_topic",
+      "type": "string",
+      "code_default": "/livox/imu",
+      "mapping_launch_value": "/livox/imu",
+      "unit": "topic"
+    },
+    {
+      "name": "common/time_sync_en",
+      "type": "bool",
+      "code_default": false,
+      "mapping_launch_value": false,
+      "unit": "boolean"
+    },
+    {
+      "name": "common/time_offset_lidar_to_imu",
+      "type": "double",
+      "code_default": 0.0,
+      "mapping_launch_value": 0.0,
+      "unit": "seconds"
+    },
+    {
+      "name": "common/output_directory",
+      "type": "string",
+      "code_default": "",
+      "mapping_launch_value": "",
+      "unit": "path"
+    },
+    {
+      "name": "filter_size_corner",
+      "type": "double",
+      "code_default": 0.5,
+      "mapping_launch_value": 0.5,
+      "unit": "metres",
+      "legacy_usage": "read_but_unused"
+    },
+    {
+      "name": "filter_size_surf",
+      "type": "double",
+      "code_default": 0.5,
+      "mapping_launch_value": 0.5,
+      "unit": "metres"
+    },
+    {
+      "name": "filter_size_map",
+      "type": "double",
+      "code_default": 0.5,
+      "mapping_launch_value": 0.5,
+      "unit": "metres"
+    },
+    {
+      "name": "cube_side_length",
+      "type": "double",
+      "code_default": 200.0,
+      "mapping_launch_value": 1000.0,
+      "unit": "metres"
+    },
+    {
+      "name": "mapping/det_range",
+      "type": "float",
+      "code_default": 300.0,
+      "mapping_launch_value": 100.0,
+      "unit": "metres"
+    },
+    {
+      "name": "mapping/fov_degree",
+      "type": "double",
+      "code_default": 180.0,
+      "mapping_launch_value": 360.0,
+      "unit": "degrees"
+    },
+    {
+      "name": "mapping/gyr_cov",
+      "type": "double",
+      "code_default": 0.1,
+      "mapping_launch_value": 0.1,
+      "unit": "configured_covariance"
+    },
+    {
+      "name": "mapping/acc_cov",
+      "type": "double",
+      "code_default": 0.1,
+      "mapping_launch_value": 0.1,
+      "unit": "configured_covariance"
+    },
+    {
+      "name": "mapping/b_gyr_cov",
+      "type": "double",
+      "code_default": 0.0001,
+      "mapping_launch_value": 0.0001,
+      "unit": "configured_covariance"
+    },
+    {
+      "name": "mapping/b_acc_cov",
+      "type": "double",
+      "code_default": 0.0001,
+      "mapping_launch_value": 0.0001,
+      "unit": "configured_covariance"
+    },
+    {
+      "name": "preprocess/blind",
+      "type": "double",
+      "code_default": 0.01,
+      "mapping_launch_value": 0.5,
+      "unit": "metres"
+    },
+    {
+      "name": "preprocess/lidar_type",
+      "type": "int",
+      "code_default": 1,
+      "mapping_launch_value": 1,
+      "unit": "enum_mid360_is_1"
+    },
+    {
+      "name": "preprocess/scan_line",
+      "type": "int",
+      "code_default": 16,
+      "mapping_launch_value": 4,
+      "unit": "count"
+    },
+    {
+      "name": "point_filter_num",
+      "type": "int",
+      "code_default": 2,
+      "mapping_launch_value": 3,
+      "unit": "count"
+    },
+    {
+      "name": "feature_extract_enable",
+      "type": "bool",
+      "code_default": false,
+      "mapping_launch_value": false,
+      "unit": "boolean"
+    },
+    {
+      "name": "runtime_pos_log_enable",
+      "type": "bool",
+      "code_default": false,
+      "mapping_launch_value": false,
+      "unit": "boolean"
+    },
+    {
+      "name": "mapping/extrinsic_est_en",
+      "type": "bool",
+      "code_default": true,
+      "mapping_launch_value": false,
+      "unit": "boolean"
+    },
+    {
+      "name": "pcd_save/pcd_save_en",
+      "type": "bool",
+      "code_default": false,
+      "mapping_launch_value": true,
+      "unit": "boolean"
+    },
+    {
+      "name": "pcd_save/interval",
+      "type": "int",
+      "code_default": -1,
+      "mapping_launch_value": -1,
+      "unit": "frames"
+    },
+    {
+      "name": "mapping/extrinsic_T",
+      "type": "double_array",
+      "code_default": [],
+      "mapping_launch_value": [
+        -0.011,
+        -0.02329,
+        0.04412
+      ],
+      "unit": "metres_xyz"
+    },
+    {
+      "name": "mapping/extrinsic_R",
+      "type": "double_array",
+      "code_default": [],
+      "mapping_launch_value": [
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "unit": "row_major_rotation_matrix"
+    }
+  ],
+  "topics": [
+    {
+      "direction": "subscribe",
+      "default_name": "/livox/lidar",
+      "name_source": "common/lid_topic",
+      "type": "livox_ros_driver/CustomMsg",
+      "queue_size": 200000,
+      "compatibility": "preserve"
+    },
+    {
+      "direction": "subscribe",
+      "default_name": "/livox/imu",
+      "name_source": "common/imu_topic",
+      "type": "sensor_msgs/Imu",
+      "queue_size": 200000,
+      "compatibility": "preserve"
+    },
+    {
+      "direction": "publish",
+      "default_name": "/cloud_registered",
+      "type": "sensor_msgs/PointCloud2",
+      "queue_size": 100000,
+      "latch": false,
+      "frame": "camera_init",
+      "stamp_source": "lidar_end_time",
+      "activation": "frame_reaching_post_downsample_publish_stage && publish/scan_publish_en",
+      "compatibility": "preserve"
+    },
+    {
+      "direction": "publish",
+      "default_name": "/cloud_registered_body",
+      "type": "sensor_msgs/PointCloud2",
+      "queue_size": 100000,
+      "latch": false,
+      "frame": "body",
+      "stamp_source": "lidar_end_time",
+      "activation": "frame_reaching_post_downsample_publish_stage && publish/scan_publish_en && publish/scan_bodyframe_pub_en",
+      "compatibility": "preserve"
+    },
+    {
+      "direction": "publish",
+      "default_name": "/cloud_effected",
+      "type": "sensor_msgs/PointCloud2",
+      "queue_size": 100000,
+      "latch": false,
+      "frame": "camera_init",
+      "stamp_source": "lidar_end_time",
+      "activation": "advertised_only_production_call_commented",
+      "compatibility": "preserve"
+    },
+    {
+      "direction": "publish",
+      "default_name": "/Laser_map",
+      "type": "sensor_msgs/PointCloud2",
+      "queue_size": 100000,
+      "latch": false,
+      "frame": "camera_init",
+      "stamp_source": "lidar_end_time",
+      "activation": "advertised_only_production_call_commented",
+      "compatibility": "preserve"
+    },
+    {
+      "direction": "publish",
+      "default_name": "/Odometry",
+      "type": "nav_msgs/Odometry",
+      "queue_size": 100000,
+      "latch": false,
+      "frame": "camera_init",
+      "child_frame": "body",
+      "stamp_source": "lidar_end_time",
+      "activation": "each_frame_reaching_post_downsample_publish_stage",
+      "compatibility": "preserve"
+    },
+    {
+      "direction": "publish",
+      "default_name": "/path",
+      "type": "nav_msgs/Path",
+      "queue_size": 100000,
+      "latch": false,
+      "frame": "camera_init",
+      "pose_stamp_source": "lidar_end_time",
+      "path_header_stamp_source": "node_start_time",
+      "activation": "publish/path_en && every_10_frames_reaching_post_downsample_publish_stage",
+      "compatibility": "preserve"
+    }
+  ],
+  "published_data": [
+    {
+      "topic": "/cloud_registered",
+      "coordinates": "state transformed LiDAR points",
+      "coordinate_unit": "metres",
+      "serialized_point_type": "pcl::PointXYZINormal",
+      "explicitly_preserved_point_fields": [
+        "x",
+        "y",
+        "z",
+        "intensity"
+      ],
+      "other_serialized_fields": "not_a_preservation_contract"
+    },
+    {
+      "topic": "/cloud_registered_body",
+      "coordinates": "LiDAR points transformed by IMU-LiDAR extrinsics",
+      "coordinate_unit": "metres",
+      "serialized_point_type": "pcl::PointXYZINormal",
+      "explicitly_preserved_point_fields": [
+        "x",
+        "y",
+        "z",
+        "intensity"
+      ],
+      "other_serialized_fields": "not_a_preservation_contract"
+    },
+    {
+      "topic": "/Odometry",
+      "pose_source": "current state_point",
+      "position_unit": "metres",
+      "orientation": "quaternion",
+      "twist": "default_constructed_zero",
+      "pose_covariance_order": "ROS [position_xyz, rotation_xyz]",
+      "pose_covariance_units": "pairwise products over position metres and rotation radians",
+      "pose_covariance_source": "previously stored reordered EKF covariance",
+      "first_pose_covariance": "default_constructed_zero",
+      "legacy_covariance_timing": "publish_occurs_before_current_P_copy"
+    },
+    {
+      "topic": "/path",
+      "pose_source": "current state_point",
+      "position_unit": "metres",
+      "orientation": "quaternion",
+      "pose_frame": "camera_init",
+      "pose_stamp_source": "lidar_end_time",
+      "path_frame": "camera_init",
+      "path_header_stamp_source": "node_start_time",
+      "accumulation": "append_and_publish_every_10_eligible_calls"
+    }
+  ],
+  "dynamic_transforms": [
+    {
+      "parent": "camera_init",
+      "child": "body",
+      "stamp_source": "lidar_end_time",
+      "translation_source": "current state position",
+      "translation_unit": "metres",
+      "rotation_source": "current state quaternion",
+      "compatibility": "preserve"
+    }
+  ],
+  "static_transforms": [],
+  "services": [],
+  "actions": [],
+  "logs": [
+    {
+      "event": "livox_point_count_mismatch",
+      "channel": "ROS",
+      "level": "ERROR",
+      "trigger": "CustomMsg.point_num differs from points.size"
+    },
+    {
+      "event": "lidar_timestamp_rollback",
+      "channel": "ROS",
+      "level": "ERROR",
+      "trigger": "new raw LiDAR timestamp is less than the previous one"
+    },
+    {
+      "event": "corrected_imu_timestamp_rollback",
+      "channel": "ROS",
+      "level": "WARN",
+      "trigger": "new corrected IMU timestamp is less than the previous one"
+    },
+    {
+      "event": "lidar_imu_difference_over_10_seconds_without_self_sync",
+      "channel": "stdout",
+      "level": "plain",
+      "trigger": "self-sync disabled, both queues populated, absolute latest-time difference over 10 seconds"
+    },
+    {
+      "event": "self_sync_established",
+      "channel": "stdout",
+      "level": "plain",
+      "trigger": "self-sync enabled and not established, IMU queue populated, absolute LiDAR/latest-corrected-IMU difference over 1 second"
+    },
+    {
+      "event": "unsupported_lidar_or_invalid_preprocess_config",
+      "channel": "ROS",
+      "level": "FATAL",
+      "trigger": "lidar_type is not 1 or Mid-360 preprocessor configuration throws"
+    },
+    {
+      "event": "output_directory_or_required_log_open_failure",
+      "channel": "ROS",
+      "level": "FATAL",
+      "trigger": "runtime output directories or required debug streams cannot be opened"
+    },
+    {
+      "event": "resolved_output_directory",
+      "channel": "ROS",
+      "level": "INFO",
+      "trigger": "runtime output directories are prepared"
+    },
+    {
+      "event": "imu_initialization_complete",
+      "channel": "ROS",
+      "level": "INFO",
+      "trigger": "legacy IMU initialization count exceeds MAX_INI_COUNT"
+    },
+    {
+      "event": "pcd_write_failure",
+      "channel": "ROS",
+      "level": "ERROR",
+      "trigger": "PCL binary writer returns a nonzero status"
+    }
+  ],
+  "launch_entries": [
+    {
+      "file": "mapping_mid360.launch",
+      "top_level_tags": [
+        "arg",
+        "arg",
+        "rosparam",
+        "param",
+        "param",
+        "param",
+        "param",
+        "param",
+        "param",
+        "param",
+        "node",
+        "group"
+      ],
+      "arguments": {
+        "rviz": {
+          "default": true,
+          "raw_default": "true"
+        },
+        "launch_prefix": {
+          "default": "",
+          "raw_default": ""
+        }
+      },
+      "loads": [
+        {
+          "command": "load",
+          "file": "config/mid360.yaml",
+          "raw_file": "$(find fast_lio)/config/mid360.yaml"
+        }
+      ],
+      "parameters": {
+        "feature_extract_enable": {
+          "type": "bool",
+          "raw_value": "0",
+          "value": false
+        },
+        "point_filter_num": {
+          "type": "int",
+          "raw_value": "3",
+          "value": 3
+        },
+        "max_iteration": {
+          "type": "int",
+          "raw_value": "3",
+          "value": 3
+        },
+        "filter_size_surf": {
+          "type": "double",
+          "raw_value": "0.5",
+          "value": 0.5
+        },
+        "filter_size_map": {
+          "type": "double",
+          "raw_value": "0.5",
+          "value": 0.5
+        },
+        "cube_side_length": {
+          "type": "double",
+          "raw_value": "1000",
+          "value": 1000.0
+        },
+        "runtime_pos_log_enable": {
+          "type": "bool",
+          "raw_value": "0",
+          "value": false
+        }
+      },
+      "nodes": [
+        {
+          "package": "fast_lio",
+          "executable": "fastlio_mapping",
+          "name": "laserMapping",
+          "output": "screen",
+          "launch_prefix": "$(arg launch_prefix)",
+          "arguments": "",
+          "condition": ""
+        },
+        {
+          "package": "rviz",
+          "executable": "rviz",
+          "name": "rviz",
+          "output": "",
+          "launch_prefix": "nice",
+          "arguments": "-d $(find fast_lio)/rviz_cfg/loam_livox.rviz",
+          "condition": "$(arg rviz)"
+        }
+      ],
+      "includes": [],
+      "remaps": []
+    },
+    {
+      "file": "gdb_debug_example.launch",
+      "top_level_tags": [
+        "arg",
+        "include"
+      ],
+      "arguments": {
+        "rviz": {
+          "default": false,
+          "raw_default": "false"
+        }
+      },
+      "loads": [],
+      "parameters": {},
+      "nodes": [],
+      "includes": [
+        {
+          "file": "launch/mapping_mid360.launch",
+          "arguments": {
+            "rviz": "$(arg rviz)",
+            "launch_prefix": "gdb -ex run --args"
+          }
+        }
+      ],
+      "remaps": []
+    }
+  ],
+  "files": [
+    {
+      "path": "${output_root}/Log",
+      "creation": "node_start",
+      "compatibility": "preserve"
+    },
+    {
+      "path": "${output_root}/PCD",
+      "creation": "node_start",
+      "compatibility": "preserve"
+    },
+    {
+      "path": "Log/mat_pre.txt",
+      "creation": "node_start",
+      "content": "processed_frame_debug_rows",
+      "compatibility": "preserve"
+    },
+    {
+      "path": "Log/mat_out.txt",
+      "creation": "node_start",
+      "content": "runtime_position_rows_when_enabled",
+      "compatibility": "preserve"
+    },
+    {
+      "path": "Log/dbg.txt",
+      "creation": "node_start",
+      "content": "legacy_empty",
+      "compatibility": "preserve"
+    },
+    {
+      "path": "Log/pos_log.txt",
+      "creation": "node_start_when_runtime_pos_log_enabled",
+      "compatibility": "preserve"
+    },
+    {
+      "path": "Log/fast_lio_time_log.csv",
+      "creation": "normal_exit_when_runtime_pos_log_enabled",
+      "compatibility": "preserve"
+    },
+    {
+      "path": "PCD/scans_N.pcd",
+      "creation": "pcd_enabled_and_positive_interval_batch_complete",
+      "format": "binary_pcd",
+      "compatibility": "preserve"
+    },
+    {
+      "path": "PCD/scans.pcd",
+      "creation": "pcd_enabled_and_accumulated_points_remain_at_exit",
+      "format": "binary_pcd",
+      "compatibility": "preserve"
+    },
+    {
+      "path": "Log/imu.txt",
+      "legacy": {
+        "creation": "after_imu_initialization",
+        "content": "empty"
+      },
+      "phase2": {
+        "creation": "never"
+      },
+      "compatibility": "remove",
+      "decision": "D2-9"
+    }
+  ],
+  "messages": [
+    {
+      "name": "fast_lio/Pose6D",
+      "md5": "ab486e9c24704038320abf9ff59003d2",
+      "generation": "catkin_message_generation",
+      "compatibility": "preserve"
+    }
+  ],
+  "install_surfaces": [
+    {
+      "logical_path": "lib/fast_lio/fastlio_mapping",
+      "kind": "executable",
+      "compatibility": "preserve"
+    },
+    {
+      "logical_path": "lib/libfast_lio_core_preprocess.a",
+      "kind": "static_library",
+      "compatibility": "preserve"
+    },
+    {
+      "logical_path": "include/fast_lio/core/*.hpp",
+      "kind": "public_headers",
+      "compatibility": "preserve"
+    },
+    {
+      "logical_path": "share/fast_lio/config",
+      "kind": "resource_directory",
+      "compatibility": "preserve"
+    },
+    {
+      "logical_path": "share/fast_lio/launch",
+      "kind": "resource_directory",
+      "compatibility": "preserve"
+    },
+    {
+      "logical_path": "share/fast_lio/rviz_cfg",
+      "kind": "resource_directory",
+      "compatibility": "preserve"
+    },
+    {
+      "logical_path": "share/fast_lio/package.xml",
+      "kind": "package_metadata",
+      "compatibility": "preserve"
+    },
+    {
+      "logical_path": "share/fast_lio/msg/Pose6D.msg",
+      "kind": "message_definition",
+      "compatibility": "preserve"
+    },
+    {
+      "logical_path": "lib/pkgconfig/fast_lio.pc",
+      "kind": "catkin_pkgconfig_metadata",
+      "compatibility": "preserve"
+    },
+    {
+      "logical_path": "share/fast_lio/cmake/fast_lioConfig.cmake",
+      "kind": "catkin_cmake_metadata",
+      "compatibility": "preserve"
+    },
+    {
+      "logical_path": "share/fast_lio/cmake/fast_lioConfig-version.cmake",
+      "kind": "catkin_cmake_metadata",
+      "compatibility": "preserve"
+    },
+    {
+      "logical_path": "share/fast_lio/cmake/fast_lio-msg-paths.cmake",
+      "kind": "catkin_message_metadata",
+      "compatibility": "preserve"
+    },
+    {
+      "logical_path": "share/fast_lio/cmake/fast_lio-msg-extras.cmake",
+      "kind": "catkin_message_metadata",
+      "compatibility": "preserve"
+    },
+    {
+      "logical_path": "fast_lio/Pose6D",
+      "kind": "generated_ros_message",
+      "compatibility": "preserve"
+    }
+  ]
+}

@@ -1,0 +1,104 @@
+schema	fast_lio_legacy_reference_v1
+case	legacy_motion_nonidentity_extrinsic	legacy_equivalence
+preprocess	0	4	0.5	1
+time	0	0.005
+capacity	20	80000	400000	1000
+imu_noise	0.1	0.1	0.1	0.1	0.1	0.1	0.0001	0.0001	0.0001	0.0001	0.0001	0.0001
+extrinsic	0.12	-0.04	0.08	0	-1	0	1	0	0	0	0	1
+process_noise_diagonal	0.0001	0.0001	0.0001	0.0001	0.0001	0.0001	0.00001	0.00001	0.00001	0.00001	0.00001	0.00001
+initial_state	1	-2	0.5	1	0	0	0	0.9950041652780258	-0.09983341664682815	0	0.09983341664682815	0.9950041652780258	1	0	0	0	1	0	0	0	1	0	0	0	0.2	-0.1	0.05	0	0	0	0.01	-0.02	0.03	0	0	-9.809
+initial_covariance_diagonal	0.01	0.02	0.03	0.04	0.05	0.06	0.07	0.08	0.09	0.1	0.11	0.12	0.13	0.14	0.15	0.16	0.17	0.18	0.19	0.2	0.21	0.22	0.23
+initial_frontend	0	0	0	0	0	0	0	0	0	0	0	0	0	0	0
+initial_processor	1	1	1	0	0	-1	0	0	0	0	0	0	0	0	0	0	0	0	0	0
+initial_coordinator	1	0	0	0	0	0
+event_lidar	0	frame_0	20	5
+point	0	1	0	0	1	0	0	0
+point	1	1.1	0.1	0	10	0	0	2000000
+point	2	1.2	0	0.1	20	0	0	7000000
+point	3	1.3	-0.1	0.05	30	0	0	13000000
+point	4	1.4	0.2	-0.05	40	0	0	20000000
+expected_preprocessed	4	1	2	3	4
+event_imu	1	imu_0	20.01	0	0	-9.81	0.01	-0.02	0.005
+event_imu	2	imu_1	20.02	0	0	-9.81	0.01	-0.02	0.005
+event_imu	3	imu_2	20.03	0	0	-9.81	0.01	-0.02	0.005
+event_sync	4	first_scan_continue	0
+event_lidar	5	frame_1	20.02	5
+point	0	1	0	0	1	0	0	0
+point	1	1.11	0.1	0	11	0	0	2000000
+point	2	1.21	0	0.1	21	0	0	7000000
+point	3	1.31	-0.1	0.05	31	0	0	13000000
+point	4	1.41	0.2	-0.05	41	0	0	20000000
+expected_preprocessed	4	1	2	3	4
+event_imu	6	imu_3	20.04	0	0	-9.81	0.01	-0.02	0.005
+event_imu	7	imu_4	20.05	0	0	-9.81	0.01	-0.02	0.005
+event_sync	8	processor_called	0
+event_lidar	9	frame_2	20.04	5
+point	0	1	0	0	1	0	0	0
+point	1	1.12	0.1	0	12	0	0	2000000
+point	2	1.22	0	0.1	22	0	0	7000000
+point	3	1.32	-0.1	0.05	32	0	0	13000000
+point	4	1.42	0.2	-0.05	42	0	0	20000000
+expected_preprocessed	4	1	2	3	4
+event_imu	10	imu_5	20.06	0	0	-9.81	0.01	-0.02	0.005
+event_imu	11	imu_6	20.07	0	0	-9.81	0.01	-0.02	0.005
+event_sync	12	processor_called	0
+event_lidar	13	frame_3	20.06	5
+point	0	1	0	0	1	0	0	0
+point	1	1.13	0.1	0	13	0	0	2000000
+point	2	1.23	0	0.1	23	0	0	7000000
+point	3	1.33	-0.1	0.05	33	0	0	13000000
+point	4	1.43	0.2	-0.05	43	0	0	20000000
+expected_preprocessed	4	1	2	3	4
+event_imu	14	imu_7	20.08	0	0	-9.81	0.01	-0.02	0.005
+event_imu	15	imu_8	20.09	0	0	-9.81	0.01	-0.02	0.005
+event_sync	16	processor_called	0
+event_lidar	17	frame_4	20.08	5
+point	0	1	0	0	1	0	0	0
+point	1	1.14	0.1	0	14	0	0	2000000
+point	2	1.24	0	0.1	24	0	0	7000000
+point	3	1.34	-0.1	0.05	34	0	0	13000000
+point	4	1.44	0.2	-0.05	44	0	0	20000000
+expected_preprocessed	4	1	2	3	4
+event_imu	18	imu_9	20.1	0	0	-9.81	0.01	-0.02	0.005
+event_imu	19	imu_10	20.11	0	0	-9.81	0.01	-0.02	0.005
+event_sync	20	processor_called	0
+event_lidar	21	frame_5	20.1	5
+point	0	1	0	0	1	0	0	0
+point	1	1.15	0.1	0	15	0	0	2000000
+point	2	1.25	0	0.1	25	0	0	7000000
+point	3	1.35	-0.1	0.05	35	0	0	13000000
+point	4	1.45	0.2	-0.05	45	0	0	20000000
+expected_preprocessed	4	1	2	3	4
+event_imu	22	imu_11	20.12	0	0	-9.81	0.01	-0.02	0.005
+event_imu	23	imu_12	20.13	0.3	-0.1	-9.5	0.11	-0.06	0.075
+event_sync	24	processor_called	0
+event_lidar	25	frame_6	20.12	5
+point	0	1	0	0	1	0	0	0
+point	1	2	0.2	0.1	61	0	0	13000000
+point	2	1.2	-0.3	0.2	62	0	0	1000000
+point	3	1.6	0.4	-0.1	63	0	0	7000000
+point	4	2.2	-0.2	0.3	64	0	0	40000000
+expected_preprocessed	4	1	2	3	4
+event_imu	26	imu_13	20.14	0.4	-0.05	-9.4	0.13	-0.04	0.085
+event_imu	27	imu_14	20.15	0.2	0.15	-9.6	0.15	-0.03	0.095
+event_imu	28	imu_15	20.16	0.5	0.2	-9.3	0.17	-0.01	0.105
+event_imu	29	imu_16	20.17	0.55	0.25	-9.25	0.19	0.01	0.115
+event_sync	30	processor_called	1
+event_lidar	31	frame_7	20.16	5
+point	0	1.1	0.1	-0.05	71	0	0	0
+point	1	2.1	-0.2	0.15	72	0	0	11000000
+point	2	1.4	0.3	-0.2	73	0	0	5000000
+point	3	1.8	-0.4	0.25	74	0	0	23000000
+point	4	2.4	0.25	0.35	75	0	0	40000000
+expected_preprocessed	4	1	2	3	4
+cloud_override	77	424242	fixture_motion	2	2	0	0.5	-0.25	1.25	1	0	0	0.25881904510252074	0.9659258262890683
+point_override	0	0.1	0.2	0.3
+point_override	1	-0.2	0.4	0.6
+point_override	2	0.3	-0.5	0.7
+point_override	3	-0.4	-0.6	0.8
+event_imu	32	imu_17	20.18	0.6	0.3	-9.2	0.21	0.02	0.125
+event_imu	33	imu_18	20.19	0.45	0.35	-9.15	0.23	0.04	0.135
+event_imu	34	imu_19	20.2	0.35	0.4	-9.1	0.25	0.06	0.145
+event_imu	35	imu_20	20.21	0.25	0.45	-9.05	0.27	0.08	0.155
+event_sync	36	processor_called	1
+end

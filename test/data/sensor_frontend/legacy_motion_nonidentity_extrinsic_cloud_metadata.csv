@@ -1,0 +1,16 @@
+snapshot_index,sync_index,event_index,cloud_kind,cloud_scope,cloud_index,source_frame_id,header_sequence,header_stamp,header_frame_id,width,height,is_dense,origin_x,origin_y,origin_z,origin_w,orientation_x,orientation_y,orientation_z,orientation_w,point_count
+1,0,4,input,group,0,frame_0,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+2,1,8,input,group,0,frame_1,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+2,1,8,output,processor,0,frame_1,0,0,,0,0,1,0,0,0,0,0,0,0,1,0
+3,2,12,input,group,0,frame_2,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+3,2,12,output,processor,0,frame_2,0,0,,0,0,1,0,0,0,0,0,0,0,1,0
+4,3,16,input,group,0,frame_3,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+4,3,16,output,processor,0,frame_3,0,0,,0,0,1,0,0,0,0,0,0,0,1,0
+5,4,20,input,group,0,frame_4,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+5,4,20,output,processor,0,frame_4,0,0,,0,0,1,0,0,0,0,0,0,0,1,0
+6,5,24,input,group,0,frame_5,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+6,5,24,output,processor,0,frame_5,0,0,,0,0,1,0,0,0,0,0,0,0,1,0
+7,6,30,input,group,0,frame_6,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+7,6,30,output,processor,0,frame_6,0,0,,4,1,1,0,0,0,0,0,0,0,1,4
+8,7,36,input,group,0,frame_7,77,424242,fixture_motion,2,2,0,0.5,-0.25,1.25,1,0,0,0.25881904363632202,0.96592581272125244,4
+8,7,36,output,processor,0,frame_7,77,424242,fixture_motion,2,2,0,0.5,-0.25,1.25,1,0,0,0.25881904363632202,0.96592581272125244,4
