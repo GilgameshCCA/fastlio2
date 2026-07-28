@@ -1,117 +1,225 @@
-cmake_minimum_required(VERSION 2.8.3)
-project(fast_lio)
+cmake_minimum_required(VERSION 3.13)
+project(fast_lio LANGUAGES C CXX)
 
-option(FAST_LIO_BUILD_LEGACY_BASELINE "Build the temporary legacy Mid-360 baseline generator" OFF)
+option(FAST_LIO_BUILD_ROS1 "Build the temporary ROS 1 regression node" ON)
+option(FAST_LIO_ENABLE_SANITIZERS
+  "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
-SET(CMAKE_BUILD_TYPE "Debug")
+include(CTest)
 
-ADD_COMPILE_OPTIONS(-std=c++14 )
-ADD_COMPILE_OPTIONS(-std=c++14 )
-set( CMAKE_CXX_FLAGS "-std=c++14 -O3" )
-
-add_definitions(-DROOT_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/\")
-
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fexceptions" )
-set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++14 -pthread -std=c++0x -std=c++14 -fexceptions")
 
-message("Current CPU archtecture: ${CMAKE_SYSTEM_PROCESSOR}")
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "(x86)|(X86)|(amd64)|(AMD64)" )
-  include(ProcessorCount)
-  ProcessorCount(N)
-  message("Processer number:  ${N}")
-  if(N GREATER 4)
-    add_definitions(-DMP_EN)
-    add_definitions(-DMP_PROC_NUM=3)
-    message("core for MP: 3")
-  elseif(N GREATER 3)
-    add_definitions(-DMP_EN)
-    add_definitions(-DMP_PROC_NUM=2)
-    message("core for MP: 2")
-  else()
-    add_definitions(-DMP_PROC_NUM=1)
-  endif()
-else()
-  add_definitions(-DMP_PROC_NUM=1)
+if(FAST_LIO_ENABLE_SANITIZERS
+   AND NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  message(FATAL_ERROR
+    "FAST_LIO_ENABLE_SANITIZERS requires GCC or Clang")
 endif()
 
-find_package(OpenMP QUIET)
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${OpenMP_CXX_FLAGS}")
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS}   ${OpenMP_C_FLAGS}")
+find_package(Eigen3 3.1 REQUIRED)
+if(FAST_LIO_BUILD_ROS1)
+  find_package(PCL 1.8 REQUIRED)
+else()
+  find_package(PCL 1.8 REQUIRED COMPONENTS common)
+endif()
 
-find_package(PythonLibs REQUIRED)
-find_path(MATPLOTLIB_CPP_INCLUDE_DIRS "matplotlibcpp.h")
+function(fast_lio_enable_sanitizers target_name)
+  if(FAST_LIO_ENABLE_SANITIZERS)
+    target_compile_options(${target_name} PRIVATE
+      -fsanitize=address,undefined
+      -fno-omit-frame-pointer
+    )
+    target_link_options(${target_name} PRIVATE
+      -fsanitize=address,undefined
+      -fno-omit-frame-pointer
+    )
+  endif()
+endfunction()
 
-find_package(catkin REQUIRED COMPONENTS
-  geometry_msgs
-  nav_msgs
-  sensor_msgs
-  roscpp
-  rospy
-  std_msgs
-  pcl_ros
-  tf
-  livox_ros_driver
-  message_generation
-  eigen_conversions
+add_library(fast_lio_core_preprocess STATIC
+  src/core/mid360_preprocessor.cpp
 )
-
-find_package(Eigen3 REQUIRED)
-find_package(PCL 1.8 REQUIRED)
-
-message(Eigen: ${EIGEN3_INCLUDE_DIR})
-
-include_directories(
-	${catkin_INCLUDE_DIRS} 
-  ${EIGEN3_INCLUDE_DIR}
-  ${PCL_INCLUDE_DIRS}
-  ${PYTHON_INCLUDE_DIRS}
-  include)
-
-add_message_files(
-  FILES
-  Pose6D.msg
+target_include_directories(fast_lio_core_preprocess
+  PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
-
-generate_messages(
- DEPENDENCIES
- geometry_msgs
+target_include_directories(fast_lio_core_preprocess
+  SYSTEM PUBLIC
+    ${PCL_INCLUDE_DIRS}
 )
-
-catkin_package(
-  CATKIN_DEPENDS geometry_msgs nav_msgs roscpp rospy std_msgs message_runtime
-  DEPENDS EIGEN3 PCL
-  INCLUDE_DIRS
+target_link_libraries(fast_lio_core_preprocess
+  PUBLIC
+    Eigen3::Eigen
+    ${PCL_COMMON_LIBRARY}
 )
+fast_lio_enable_sanitizers(fast_lio_core_preprocess)
 
-add_executable(fastlio_mapping src/laserMapping.cpp include/ikd-Tree/ikd_Tree.cpp src/preprocess.cpp)
-target_link_libraries(fastlio_mapping ${catkin_LIBRARIES} ${PCL_LIBRARIES} ${PYTHON_LIBRARIES})
-target_include_directories(fastlio_mapping PRIVATE ${PYTHON_INCLUDE_DIRS})
+if(BUILD_TESTING)
+  find_program(FAST_LIO_SHA256SUM_EXECUTABLE sha256sum)
+  if(NOT FAST_LIO_SHA256SUM_EXECUTABLE)
+    message(FATAL_ERROR "sha256sum is required for fixture verification")
+  endif()
 
-if(FAST_LIO_BUILD_LEGACY_BASELINE)
-  add_executable(mid360_preprocessor_legacy_test
-    test/legacy_mid360_preprocessor_baseline.cpp
-    src/preprocess.cpp
+  add_executable(mid360_preprocessor_test
+    test/mid360_preprocessor_test.cpp
   )
-  add_dependencies(mid360_preprocessor_legacy_test
+  target_compile_definitions(mid360_preprocessor_test PRIVATE
+    FAST_LIO_SHA256SUM_EXECUTABLE="${FAST_LIO_SHA256SUM_EXECUTABLE}"
+  )
+  target_link_libraries(mid360_preprocessor_test PRIVATE
+    fast_lio_core_preprocess
+  )
+  fast_lio_enable_sanitizers(mid360_preprocessor_test)
+
+  add_test(NAME mid360_preprocessor_test
+    COMMAND mid360_preprocessor_test
+  )
+  set_tests_properties(mid360_preprocessor_test PROPERTIES
+    WORKING_DIRECTORY
+      ${CMAKE_CURRENT_SOURCE_DIR}/test/data/mid360_preprocessor
+  )
+endif()
+
+if(FAST_LIO_BUILD_ROS1)
+  find_package(PythonLibs REQUIRED)
+  find_path(MATPLOTLIB_CPP_INCLUDE_DIRS "matplotlibcpp.h"
+    HINTS ${CMAKE_CURRENT_SOURCE_DIR}/include
+  )
+  find_package(OpenMP QUIET)
+  find_package(Threads REQUIRED)
+  find_package(catkin REQUIRED COMPONENTS
+    geometry_msgs
+    nav_msgs
+    sensor_msgs
+    roscpp
+    rospy
+    std_msgs
+    pcl_ros
+    tf
+    livox_ros_driver
+    message_generation
+    eigen_conversions
+  )
+
+  add_message_files(
+    FILES
+      Pose6D.msg
+  )
+  generate_messages(
+    DEPENDENCIES
+      geometry_msgs
+  )
+
+  catkin_package(
+    CATKIN_DEPENDS
+      geometry_msgs
+      nav_msgs
+      roscpp
+      rospy
+      std_msgs
+      message_runtime
+    DEPENDS
+      EIGEN3
+      PCL
+  )
+
+  add_library(fast_lio_ros1_mid360_adapter STATIC
+    src/ros1/mid360_message_adapter.cpp
+  )
+  add_dependencies(fast_lio_ros1_mid360_adapter
+    ${catkin_EXPORTED_TARGETS}
+  )
+  target_include_directories(fast_lio_ros1_mid360_adapter
+    PUBLIC
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_include_directories(fast_lio_ros1_mid360_adapter
+    SYSTEM PUBLIC
+      ${catkin_INCLUDE_DIRS}
+  )
+  target_link_libraries(fast_lio_ros1_mid360_adapter
+    PUBLIC
+      fast_lio_core_preprocess
+      ${catkin_LIBRARIES}
+  )
+  fast_lio_enable_sanitizers(fast_lio_ros1_mid360_adapter)
+
+  if(BUILD_TESTING)
+    add_executable(mid360_message_adapter_test
+      test/mid360_message_adapter_test.cpp
+    )
+    add_dependencies(mid360_message_adapter_test
+      ${catkin_EXPORTED_TARGETS}
+    )
+    target_link_libraries(mid360_message_adapter_test PRIVATE
+      fast_lio_ros1_mid360_adapter
+    )
+    fast_lio_enable_sanitizers(mid360_message_adapter_test)
+
+    add_test(NAME mid360_message_adapter_test
+      COMMAND mid360_message_adapter_test
+    )
+    set_tests_properties(mid360_message_adapter_test PROPERTIES
+      WORKING_DIRECTORY
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/data/mid360_preprocessor
+    )
+  endif()
+
+  include(ProcessorCount)
+  ProcessorCount(FAST_LIO_PROCESSOR_COUNT)
+  set(FAST_LIO_MP_PROC_NUM 1)
+  set(FAST_LIO_MP_ENABLED OFF)
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "(x86)|(X86)|(amd64)|(AMD64)")
+    if(FAST_LIO_PROCESSOR_COUNT GREATER 4)
+      set(FAST_LIO_MP_PROC_NUM 3)
+      set(FAST_LIO_MP_ENABLED ON)
+    elseif(FAST_LIO_PROCESSOR_COUNT GREATER 3)
+      set(FAST_LIO_MP_PROC_NUM 2)
+      set(FAST_LIO_MP_ENABLED ON)
+    endif()
+  endif()
+
+  message(STATUS "Current CPU architecture: ${CMAKE_SYSTEM_PROCESSOR}")
+  message(STATUS "Processor count: ${FAST_LIO_PROCESSOR_COUNT}")
+  message(STATUS "Cores used by OpenMP path: ${FAST_LIO_MP_PROC_NUM}")
+
+  add_executable(fastlio_mapping
+    src/laserMapping.cpp
+    include/ikd-Tree/ikd_Tree.cpp
+  )
+  add_dependencies(fastlio_mapping
     ${${PROJECT_NAME}_EXPORTED_TARGETS}
     ${catkin_EXPORTED_TARGETS}
   )
-  target_include_directories(mid360_preprocessor_legacy_test PRIVATE src)
-  target_compile_definitions(mid360_preprocessor_legacy_test PRIVATE
-    FAST_LIO_LEGACY_BASELINE_TRACE
+  target_include_directories(fastlio_mapping PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${catkin_INCLUDE_DIRS}
+    ${EIGEN3_INCLUDE_DIR}
+    ${PCL_INCLUDE_DIRS}
+    ${PYTHON_INCLUDE_DIRS}
+    ${MATPLOTLIB_CPP_INCLUDE_DIRS}
   )
-  target_compile_options(mid360_preprocessor_legacy_test PRIVATE
-    -fsanitize=address,undefined
-    -fno-omit-frame-pointer
+  target_compile_definitions(fastlio_mapping PRIVATE
+    ROOT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/"
+    MP_PROC_NUM=${FAST_LIO_MP_PROC_NUM}
   )
-  set_property(TARGET mid360_preprocessor_legacy_test APPEND_STRING
-    PROPERTY LINK_FLAGS " -fsanitize=address,undefined -fno-omit-frame-pointer"
+  if(FAST_LIO_MP_ENABLED)
+    target_compile_definitions(fastlio_mapping PRIVATE MP_EN)
+  endif()
+  target_compile_options(fastlio_mapping PRIVATE
+    -O3
+    -fexceptions
   )
-  target_link_libraries(mid360_preprocessor_legacy_test
+  target_link_libraries(fastlio_mapping PRIVATE
+    fast_lio_ros1_mid360_adapter
     ${catkin_LIBRARIES}
     ${PCL_LIBRARIES}
+    ${PYTHON_LIBRARIES}
+    Threads::Threads
   )
+  if(OpenMP_CXX_FOUND)
+    target_link_libraries(fastlio_mapping PRIVATE OpenMP::OpenMP_CXX)
+  endif()
+  fast_lio_enable_sanitizers(fastlio_mapping)
 endif()

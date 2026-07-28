@@ -23,7 +23,6 @@
 #include <sensor_msgs/PointCloud2.h>
 #include <geometry_msgs/Vector3.h>
 #include "use-ikfom.hpp"
-#include "preprocess.h"
 
 /// *************Preconfiguration
 
@@ -60,7 +59,6 @@ class ImuProcess
   V3D cov_bias_gyr;
   V3D cov_bias_acc;
   double first_lidar_time;
-  int lidar_type;
 
  private:
   void IMU_init(const MeasureGroup &meas, esekfom::esekf<state_ikfom, 12, input_ikfom> &kf_state, int &N);
@@ -224,11 +222,6 @@ void ImuProcess::UndistortPcl(const MeasureGroup &meas, esekfom::esekf<state_ikf
   double pcl_beg_time = meas.lidar_beg_time;
   double pcl_end_time = meas.lidar_end_time;
 
-    if (lidar_type == MARSIM) {
-        pcl_beg_time = last_lidar_end_time_;
-        pcl_end_time = meas.lidar_beg_time;
-    }
-
     /*** sort point clouds by offset time ***/
   pcl_out = *(meas.lidar);
   sort(pcl_out.points.begin(), pcl_out.points.end(), time_list);
@@ -307,8 +300,7 @@ void ImuProcess::UndistortPcl(const MeasureGroup &meas, esekfom::esekf<state_ikf
   /*** undistort each lidar point (backward propagation) ***/
   if (pcl_out.points.begin() == pcl_out.points.end()) return;
 
-  if(lidar_type != MARSIM){
-      auto it_pcl = pcl_out.points.end() - 1;
+  auto it_pcl = pcl_out.points.end() - 1;
       for (auto it_kp = IMUpose.end() - 1; it_kp != IMUpose.begin(); it_kp--)
       {
           auto head = it_kp - 1;
@@ -342,7 +334,6 @@ void ImuProcess::UndistortPcl(const MeasureGroup &meas, esekfom::esekf<state_ikf
               if (it_pcl == pcl_out.points.begin()) break;
           }
       }
-  }
 }
 
 void ImuProcess::Process(const MeasureGroup &meas,  esekfom::esekf<state_ikfom, 12, input_ikfom> &kf_state, PointCloudXYZI::Ptr cur_pcl_un_)
