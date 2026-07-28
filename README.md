@@ -10,7 +10,8 @@ ROS 2、完整 FAST-LIO2 核心库和 IMU/同步解耦尚未实现。
 `milestone(phase1): complete Mid-360 preprocessing refactor` 的最终 Git
 里程碑共同标识。当前没有真实 Mid-360 数据，因此验收结论只覆盖模块、
 构建、适配和无输入启停，不代表真实场景定位精度或完整端到端等价。详细状态见
-[一期重构任务](重构文档/重构执行文档/归档/一期重构任务.md)。
+[一期重构任务](重构文档/重构执行文档/归档/一期重构任务.md)，简要说明见
+[一期完成内容总结](重构文档/重构执行文档/重构已完成内容总结.md)。
 
 ## Related Works and Extended Application
 
