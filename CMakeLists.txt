@@ -115,6 +115,7 @@ if(FAST_LIO_BUILD_ROS1)
   )
   find_package(OpenMP REQUIRED COMPONENTS CXX)
   find_package(Threads REQUIRED)
+  find_package(Boost REQUIRED COMPONENTS filesystem system)
   find_package(catkin REQUIRED COMPONENTS
     geometry_msgs
     nav_msgs
@@ -155,6 +156,20 @@ if(FAST_LIO_BUILD_ROS1)
       PCL
   )
 
+  add_library(fast_lio_ros1_runtime_paths STATIC
+    src/ros1/runtime_paths.cpp
+  )
+  target_include_directories(fast_lio_ros1_runtime_paths
+    PUBLIC
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_link_libraries(fast_lio_ros1_runtime_paths
+    PUBLIC
+      Boost::filesystem
+      Boost::system
+  )
+  fast_lio_enable_sanitizers(fast_lio_ros1_runtime_paths)
+
   add_library(fast_lio_ros1_mid360_adapter STATIC
     src/ros1/mid360_message_adapter.cpp
   )
@@ -177,6 +192,21 @@ if(FAST_LIO_BUILD_ROS1)
   fast_lio_enable_sanitizers(fast_lio_ros1_mid360_adapter)
 
   if(FAST_LIO_BUILD_TESTS)
+    add_executable(runtime_paths_test
+      test/runtime_paths_test.cpp
+    )
+    target_include_directories(runtime_paths_test PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_link_libraries(runtime_paths_test PRIVATE
+      fast_lio_ros1_runtime_paths
+    )
+    fast_lio_enable_sanitizers(runtime_paths_test)
+
+    add_test(NAME runtime_paths_test
+      COMMAND runtime_paths_test
+    )
+
     add_executable(mid360_message_adapter_test
       test/mid360_message_adapter_test.cpp
     )
@@ -243,6 +273,7 @@ if(FAST_LIO_BUILD_ROS1)
   )
   target_link_libraries(fastlio_mapping PRIVATE
     fast_lio_ros1_mid360_adapter
+    fast_lio_ros1_runtime_paths
     OpenMP::OpenMP_CXX
     ${catkin_LIBRARIES}
     ${PCL_LIBRARIES}
@@ -263,6 +294,7 @@ if(FAST_LIO_BUILD_ROS1)
       add_dependencies(tests
         mid360_preprocessor_test
         mid360_message_adapter_test
+        runtime_paths_test
         fastlio_mapping
       )
     endif()
@@ -273,6 +305,7 @@ if(FAST_LIO_BUILD_ROS1)
         DEPENDS
           mid360_preprocessor_test
           mid360_message_adapter_test
+          runtime_paths_test
           fastlio_mapping
         USES_TERMINAL
       )

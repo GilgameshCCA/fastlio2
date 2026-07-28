@@ -15,17 +15,51 @@ namespace core {
 
 class Mid360PreprocessorTestAccess;
 
+/**
+ * Configuration for Mid360Preprocessor.
+ *
+ * scan_lines must be in [1, 128], blind is a finite non-negative distance in
+ * metres, and point_filter_num must be at least one.
+ */
 struct Mid360PreprocessorConfig {
+  // Enables the feature-extraction path; false selects uniform filtering.
   bool feature_enabled;
+  // Number of zero-based scan lines accepted from each frame.
   int scan_lines;
+  // Points closer than this distance in metres are ignored.
   double blind;
+  // Keeps every Nth valid point on the non-feature path.
   int point_filter_num;
 };
 
+/**
+ * Stateful ROS-independent Mid-360 point-cloud preprocessor.
+ *
+ * Contract:
+ * - Construction validates Mid360PreprocessorConfig and throws
+ *   std::invalid_argument for an invalid scan-line count, blind distance, or
+ *   filter interval.
+ * - process() replaces the supplied output with one unorganized cloud. Point
+ *   coordinates remain metres in the LiDAR frame and curvature stores each
+ *   point's offset time in milliseconds.
+ * - Input order, Livox tag filtering, feature thresholds, and classification
+ *   order are algorithm behavior and must remain baseline-equivalent during
+ *   refactoring.
+ *
+ * Example:
+ *   Mid360Preprocessor preprocessor({false, 4, 0.01, 3});
+ *   preprocessor.process(frame, cloud);
+ *
+ * An instance reuses internal scratch storage and is not thread-safe. ROS
+ * conversion, queue synchronization, and timestamp policy belong outside this
+ * module; callers must not share one instance across concurrent callbacks.
+ */
 class Mid360Preprocessor {
  public:
+  // Validates config and prepares per-scan scratch storage.
   explicit Mid360Preprocessor(Mid360PreprocessorConfig config);
 
+  // Replaces output with the filtered or feature-selected points from frame.
   void process(
       const Mid360Frame& frame,
       pcl::PointCloud<pcl::PointXYZINormal>& output);
@@ -67,22 +101,37 @@ class Mid360Preprocessor {
     FeatureType feature = kNormal;
   };
 
+  // Returns whether the Livox return tag is accepted by the baseline filter.
   static bool hasValidTag(std::uint8_t tag);
+
+  // Returns whether two points differ by more than the duplicate tolerance.
   static bool differs(const PointType& lhs, const PointType& rhs);
+
+  // Converts one core point and changes offset time from nanoseconds to ms.
   static PointType convertPoint(const Mid360Point& input);
 
+  // Runs baseline uniform filtering without feature classification.
   void processDefault(const Mid360Frame& frame, PointCloud& output);
+
+  // Groups valid points by scan line and runs feature classification.
   void processFeatures(const Mid360Frame& frame, PointCloud& output);
+
+  // Appends selected plane, edge, and wire features for one scan line.
   void giveFeatures(
       const PointCloud& points,
       std::vector<PointInfo>& types,
       PointCloud& output);
+
+  // Classifies a candidate plane group; sets next/direction on success.
+  // Returns 1 for a plane, 2 when interrupted by a blind point, or 0 otherwise.
   int planeJudge(
       const PointCloud& points,
       std::vector<PointInfo>& types,
       std::size_t current,
       std::size_t& next,
       Eigen::Vector3d& direction);
+
+  // Tests whether the requested neighbor geometry supports an edge jump.
   bool edgeJumpJudge(
       const PointCloud& points,
       const std::vector<PointInfo>& types,

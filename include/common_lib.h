@@ -11,12 +11,8 @@
 #include <tf/transform_broadcaster.h>
 #include <eigen_conversions/eigen_msg.h>
 
-#include <string>
-
 using namespace std;
 using namespace Eigen;
-
-extern std::string fast_lio_output_directory;
 
 #define USE_IKFOM
 
@@ -35,8 +31,6 @@ extern std::string fast_lio_output_directory;
 #define CONSTRAIN(v,min,max)     ((v>min)?((v<max)?v:max):min)
 #define ARRAY_FROM_EIGEN(mat)    mat.data(), mat.data() + mat.rows() * mat.cols()
 #define STD_VEC_FROM_EIGEN(mat)  vector<decltype(mat)::Scalar> (mat.data(), mat.data() + mat.rows() * mat.cols())
-#define DEBUG_FILE_DIR(name)     (fast_lio_output_directory + "/Log/" + (name))
-
 typedef fast_lio::Pose6D Pose6D;
 typedef pcl::PointXYZINormal PointType;
 typedef pcl::PointCloud<PointType> PointCloudXYZI;

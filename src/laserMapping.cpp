@@ -33,8 +33,6 @@
 // ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 // POSSIBILITY OF SUCH DAMAGE.
 #include <omp.h>
-#include <cstdlib>
-#include <filesystem>
 #include <mutex>
 #include <math.h>
 #include <thread>
@@ -63,6 +61,7 @@
 #include <livox_ros_driver/CustomMsg.h>
 #include "ros1/lidar_buffer_state.hpp"
 #include "ros1/mid360_message_adapter.hpp"
+#include "ros1/runtime_paths.hpp"
 #include <ikd-Tree/ikd_Tree.h>
 
 #define INIT_TIME           (0.1)
@@ -86,7 +85,6 @@ double time_diff_lidar_to_imu = 0.0;
 mutex mtx_buffer;
 condition_variable sig_buffer;
 
-string fast_lio_output_directory;
 string map_file_path, lid_topic, imu_topic;
 
 double res_mean_last = 0.05, total_residual = 0.0;
@@ -166,73 +164,6 @@ inline void dump_lio_state_to_log(FILE *fp)
     fprintf(fp, "%lf %lf %lf ", state_point.grav[0], state_point.grav[1], state_point.grav[2]); // Bias_a  
     fprintf(fp, "\r\n");  
     fflush(fp);
-}
-
-// Resolves and creates the writable runtime directories used by logs and PCDs.
-bool prepare_output_directory(const string &configured_directory)
-{
-    namespace fs = std::filesystem;
-
-    fs::path output_path(configured_directory);
-    std::error_code error;
-    if (output_path.empty())
-    {
-        const char *ros_home = std::getenv("ROS_HOME");
-        if (ros_home != nullptr && ros_home[0] != '\0')
-        {
-            output_path = fs::path(ros_home) / "fast_lio";
-        }
-        else
-        {
-            output_path = fs::current_path(error) / "fast_lio";
-            if (error)
-            {
-                ROS_FATAL(
-                    "Cannot resolve the FAST-LIO output directory: %s",
-                    error.message().c_str());
-                return false;
-            }
-        }
-    }
-
-    output_path = fs::absolute(output_path, error);
-    if (error)
-    {
-        ROS_FATAL(
-            "Cannot resolve FAST-LIO output directory '%s': %s",
-            configured_directory.c_str(),
-            error.message().c_str());
-        return false;
-    }
-
-    for (const char *subdirectory : {"Log", "PCD"})
-    {
-        const fs::path path = output_path / subdirectory;
-        error.clear();
-        fs::create_directories(path, error);
-        if (!error && fs::is_directory(path, error))
-        {
-            continue;
-        }
-        ROS_FATAL(
-            "Cannot create FAST-LIO output directory '%s': %s",
-            path.string().c_str(),
-            error ? error.message().c_str() : "path is not a directory");
-        return false;
-    }
-
-    fast_lio_output_directory = output_path.lexically_normal().string();
-    ROS_INFO(
-        "FAST-LIO output directory: %s",
-        fast_lio_output_directory.c_str());
-    return true;
-}
-
-// Builds a file path below the validated runtime output directory.
-string output_file_path(const string &subdirectory, const string &file_name)
-{
-    return (std::filesystem::path(fast_lio_output_directory) /
-            subdirectory / file_name).string();
 }
 
 void pointBodyToWorld_ikfom(PointType const * const pi, PointType * const po, state_ikfom &s)
@@ -531,7 +462,10 @@ void map_incremental()
 
 PointCloudXYZI::Ptr pcl_wait_pub(new PointCloudXYZI(500000, 1));
 PointCloudXYZI::Ptr pcl_wait_save(new PointCloudXYZI());
-void publish_frame_world(const ros::Publisher & pubLaserCloudFull)
+// Publishes the world cloud and uses the explicitly supplied PCD destination.
+void publish_frame_world(
+    const ros::Publisher & pubLaserCloudFull,
+    const fast_lio::ros1::RuntimePaths &runtime_paths)
 {
     if(scan_pub_en)
     {
@@ -575,8 +509,8 @@ void publish_frame_world(const ros::Publisher & pubLaserCloudFull)
         if (pcl_wait_save->size() > 0 && pcd_save_interval > 0  && scan_wait_num >= pcd_save_interval)
         {
             pcd_index ++;
-            string all_points_dir = output_file_path(
-                "PCD", "scans_" + to_string(pcd_index) + ".pcd");
+            string all_points_dir = runtime_paths.pcdFile(
+                "scans_" + to_string(pcd_index) + ".pcd");
             pcl::PCDWriter pcd_writer;
             if (pcd_writer.writeBinary(all_points_dir, *pcl_wait_save) == 0)
             {
@@ -890,10 +824,21 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    if (!prepare_output_directory(configured_output_directory))
+    std::unique_ptr<fast_lio::ros1::RuntimePaths> runtime_paths;
+    try
     {
+        runtime_paths =
+            std::make_unique<fast_lio::ros1::RuntimePaths>(
+                configured_output_directory);
+    }
+    catch (const std::runtime_error &error)
+    {
+        ROS_FATAL("%s", error.what());
         return 1;
     }
+    ROS_INFO(
+        "FAST-LIO output directory: %s",
+        runtime_paths->rootDirectory().c_str());
     
     path.header.stamp    = ros::Time::now();
     path.header.frame_id ="camera_init";
@@ -922,6 +867,7 @@ int main(int argc, char** argv)
     p_imu->set_acc_cov(V3D(acc_cov, acc_cov, acc_cov));
     p_imu->set_gyr_bias_cov(V3D(b_gyr_cov, b_gyr_cov, b_gyr_cov));
     p_imu->set_acc_bias_cov(V3D(b_acc_cov, b_acc_cov, b_acc_cov));
+    p_imu->set_imu_log_path(runtime_paths->logFile("imu.txt"));
     double epsi[23] = {0.001};
     fill(epsi, epsi+23, 0.001);
     kf.init_dyn_share(get_f, df_dx, df_dw, h_share_model, NUM_MAX_ITERATIONS, epsi);
@@ -930,7 +876,7 @@ int main(int argc, char** argv)
     FILE *fp = nullptr;
     if (runtime_pos_log)
     {
-        string pos_log_dir = output_file_path("Log", "pos_log.txt");
+        string pos_log_dir = runtime_paths->logFile("pos_log.txt");
         fp = fopen(pos_log_dir.c_str(),"w");
         if (fp == nullptr)
         {
@@ -942,14 +888,14 @@ int main(int argc, char** argv)
     }
 
     ofstream fout_pre, fout_out, fout_dbg;
-    fout_pre.open(DEBUG_FILE_DIR("mat_pre.txt"),ios::out);
-    fout_out.open(DEBUG_FILE_DIR("mat_out.txt"),ios::out);
-    fout_dbg.open(DEBUG_FILE_DIR("dbg.txt"),ios::out);
+    fout_pre.open(runtime_paths->logFile("mat_pre.txt"),ios::out);
+    fout_out.open(runtime_paths->logFile("mat_out.txt"),ios::out);
+    fout_dbg.open(runtime_paths->logFile("dbg.txt"),ios::out);
     if (!fout_pre || !fout_out || !fout_dbg)
     {
         ROS_FATAL(
             "Cannot open debug logs under '%s'",
-            fast_lio_output_directory.c_str());
+            runtime_paths->rootDirectory().c_str());
         if (fp != nullptr)
         {
             fclose(fp);
@@ -1093,7 +1039,7 @@ int main(int argc, char** argv)
             
             /******* Publish points *******/
             if (path_en)                         publish_path(pubPath);
-            if (scan_pub_en || pcd_save_en)      publish_frame_world(pubLaserCloudFull);
+            if (scan_pub_en || pcd_save_en)      publish_frame_world(pubLaserCloudFull, *runtime_paths);
             if (scan_pub_en && scan_body_pub_en) publish_frame_body(pubLaserCloudFull_body);
             // publish_effect_world(pubLaserCloudEffect);
             // publish_map(pubLaserCloudMap);
@@ -1139,7 +1085,7 @@ int main(int argc, char** argv)
     if (pcl_wait_save->size() > 0 && pcd_save_en)
     {
         string file_name = string("scans.pcd");
-        string all_points_dir = output_file_path("PCD", file_name);
+        string all_points_dir = runtime_paths->pcdFile(file_name);
         pcl::PCDWriter pcd_writer;
         if (pcd_writer.writeBinary(all_points_dir, *pcl_wait_save) == 0)
         {
@@ -1163,7 +1109,7 @@ int main(int argc, char** argv)
     {
         vector<double> t, s_vec, s_vec2, s_vec3, s_vec4, s_vec5, s_vec6, s_vec7;    
         FILE *fp2;
-        string log_dir = output_file_path("Log", "fast_lio_time_log.csv");
+        string log_dir = runtime_paths->logFile("fast_lio_time_log.csv");
         fp2 = fopen(log_dir.c_str(),"w");
         if (fp2 == nullptr)
         {
