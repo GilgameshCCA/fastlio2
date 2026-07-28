@@ -33,6 +33,8 @@
 // ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 // POSSIBILITY OF SUCH DAMAGE.
 #include <omp.h>
+#include <cstdlib>
+#include <filesystem>
 #include <mutex>
 #include <math.h>
 #include <thread>
@@ -84,7 +86,7 @@ double time_diff_lidar_to_imu = 0.0;
 mutex mtx_buffer;
 condition_variable sig_buffer;
 
-string root_dir = ROOT_DIR;
+string fast_lio_output_directory;
 string map_file_path, lid_topic, imu_topic;
 
 double res_mean_last = 0.05, total_residual = 0.0;
@@ -164,6 +166,73 @@ inline void dump_lio_state_to_log(FILE *fp)
     fprintf(fp, "%lf %lf %lf ", state_point.grav[0], state_point.grav[1], state_point.grav[2]); // Bias_a  
     fprintf(fp, "\r\n");  
     fflush(fp);
+}
+
+// Resolves and creates the writable runtime directories used by logs and PCDs.
+bool prepare_output_directory(const string &configured_directory)
+{
+    namespace fs = std::filesystem;
+
+    fs::path output_path(configured_directory);
+    std::error_code error;
+    if (output_path.empty())
+    {
+        const char *ros_home = std::getenv("ROS_HOME");
+        if (ros_home != nullptr && ros_home[0] != '\0')
+        {
+            output_path = fs::path(ros_home) / "fast_lio";
+        }
+        else
+        {
+            output_path = fs::current_path(error) / "fast_lio";
+            if (error)
+            {
+                ROS_FATAL(
+                    "Cannot resolve the FAST-LIO output directory: %s",
+                    error.message().c_str());
+                return false;
+            }
+        }
+    }
+
+    output_path = fs::absolute(output_path, error);
+    if (error)
+    {
+        ROS_FATAL(
+            "Cannot resolve FAST-LIO output directory '%s': %s",
+            configured_directory.c_str(),
+            error.message().c_str());
+        return false;
+    }
+
+    for (const char *subdirectory : {"Log", "PCD"})
+    {
+        const fs::path path = output_path / subdirectory;
+        error.clear();
+        fs::create_directories(path, error);
+        if (!error && fs::is_directory(path, error))
+        {
+            continue;
+        }
+        ROS_FATAL(
+            "Cannot create FAST-LIO output directory '%s': %s",
+            path.string().c_str(),
+            error ? error.message().c_str() : "path is not a directory");
+        return false;
+    }
+
+    fast_lio_output_directory = output_path.lexically_normal().string();
+    ROS_INFO(
+        "FAST-LIO output directory: %s",
+        fast_lio_output_directory.c_str());
+    return true;
+}
+
+// Builds a file path below the validated runtime output directory.
+string output_file_path(const string &subdirectory, const string &file_name)
+{
+    return (std::filesystem::path(fast_lio_output_directory) /
+            subdirectory / file_name).string();
 }
 
 void pointBodyToWorld_ikfom(PointType const * const pi, PointType * const po, state_ikfom &s)
@@ -506,10 +575,17 @@ void publish_frame_world(const ros::Publisher & pubLaserCloudFull)
         if (pcl_wait_save->size() > 0 && pcd_save_interval > 0  && scan_wait_num >= pcd_save_interval)
         {
             pcd_index ++;
-            string all_points_dir(string(string(ROOT_DIR) + "PCD/scans_") + to_string(pcd_index) + string(".pcd"));
+            string all_points_dir = output_file_path(
+                "PCD", "scans_" + to_string(pcd_index) + ".pcd");
             pcl::PCDWriter pcd_writer;
-            cout << "current scan saved to /PCD/" << all_points_dir << endl;
-            pcd_writer.writeBinary(all_points_dir, *pcl_wait_save);
+            if (pcd_writer.writeBinary(all_points_dir, *pcl_wait_save) == 0)
+            {
+                cout << "current scan saved to " << all_points_dir << endl;
+            }
+            else
+            {
+                ROS_ERROR("Failed to save PCD to %s", all_points_dir.c_str());
+            }
             pcl_wait_save->clear();
             scan_wait_num = 0;
         }
@@ -750,6 +826,7 @@ int main(int argc, char** argv)
     int preprocess_scan_lines = 16;
     int point_filter_num = 2;
     bool feature_extract_enabled = false;
+    string configured_output_directory;
 
     nh.param<bool>("publish/path_en",path_en, true);
     nh.param<bool>("publish/scan_publish_en",scan_pub_en, true);
@@ -761,6 +838,8 @@ int main(int argc, char** argv)
     nh.param<string>("common/imu_topic", imu_topic,"/livox/imu");
     nh.param<bool>("common/time_sync_en", time_sync_en, false);
     nh.param<double>("common/time_offset_lidar_to_imu", time_diff_lidar_to_imu, 0.0);
+    nh.param<string>(
+        "common/output_directory", configured_output_directory, "");
     nh.param<double>("filter_size_corner",filter_size_corner_min,0.5);
     nh.param<double>("filter_size_surf",filter_size_surf_min,0.5);
     nh.param<double>("filter_size_map",filter_size_map_min,0.5);
@@ -810,6 +889,11 @@ int main(int argc, char** argv)
             error.what());
         return 1;
     }
+
+    if (!prepare_output_directory(configured_output_directory))
+    {
+        return 1;
+    }
     
     path.header.stamp    = ros::Time::now();
     path.header.frame_id ="camera_init";
@@ -843,18 +927,35 @@ int main(int argc, char** argv)
     kf.init_dyn_share(get_f, df_dx, df_dw, h_share_model, NUM_MAX_ITERATIONS, epsi);
 
     /*** debug record ***/
-    FILE *fp;
-    string pos_log_dir = root_dir + "/Log/pos_log.txt";
-    fp = fopen(pos_log_dir.c_str(),"w");
+    FILE *fp = nullptr;
+    if (runtime_pos_log)
+    {
+        string pos_log_dir = output_file_path("Log", "pos_log.txt");
+        fp = fopen(pos_log_dir.c_str(),"w");
+        if (fp == nullptr)
+        {
+            ROS_FATAL(
+                "Cannot open runtime position log '%s'",
+                pos_log_dir.c_str());
+            return 1;
+        }
+    }
 
     ofstream fout_pre, fout_out, fout_dbg;
     fout_pre.open(DEBUG_FILE_DIR("mat_pre.txt"),ios::out);
     fout_out.open(DEBUG_FILE_DIR("mat_out.txt"),ios::out);
     fout_dbg.open(DEBUG_FILE_DIR("dbg.txt"),ios::out);
-    if (fout_pre && fout_out)
-        cout << "~~~~"<<ROOT_DIR<<" file opened" << endl;
-    else
-        cout << "~~~~"<<ROOT_DIR<<" doesn't exist" << endl;
+    if (!fout_pre || !fout_out || !fout_dbg)
+    {
+        ROS_FATAL(
+            "Cannot open debug logs under '%s'",
+            fast_lio_output_directory.c_str());
+        if (fp != nullptr)
+        {
+            fclose(fp);
+        }
+        return 1;
+    }
 
     /*** ROS subscribe initialization ***/
     ros::Subscriber sub_pcl =
@@ -1038,31 +1139,51 @@ int main(int argc, char** argv)
     if (pcl_wait_save->size() > 0 && pcd_save_en)
     {
         string file_name = string("scans.pcd");
-        string all_points_dir(string(string(ROOT_DIR) + "PCD/") + file_name);
+        string all_points_dir = output_file_path("PCD", file_name);
         pcl::PCDWriter pcd_writer;
-        cout << "current scan saved to /PCD/" << file_name<<endl;
-        pcd_writer.writeBinary(all_points_dir, *pcl_wait_save);
+        if (pcd_writer.writeBinary(all_points_dir, *pcl_wait_save) == 0)
+        {
+            cout << "current scan saved to " << all_points_dir << endl;
+        }
+        else
+        {
+            ROS_ERROR("Failed to save PCD to %s", all_points_dir.c_str());
+        }
     }
 
     fout_out.close();
     fout_pre.close();
+    fout_dbg.close();
+    if (fp != nullptr)
+    {
+        fclose(fp);
+    }
 
     if (runtime_pos_log)
     {
         vector<double> t, s_vec, s_vec2, s_vec3, s_vec4, s_vec5, s_vec6, s_vec7;    
         FILE *fp2;
-        string log_dir = root_dir + "/Log/fast_lio_time_log.csv";
+        string log_dir = output_file_path("Log", "fast_lio_time_log.csv");
         fp2 = fopen(log_dir.c_str(),"w");
-        fprintf(fp2,"time_stamp, total time, scan point size, incremental time, search time, delete size, delete time, tree size st, tree size end, add point size, preprocess time\n");
-        for (int i = 0;i<time_log_counter; i++){
-            fprintf(fp2,"%0.8f,%0.8f,%d,%0.8f,%0.8f,%d,%0.8f,%d,%d,%d,%0.8f\n",T1[i],s_plot[i],int(s_plot2[i]),s_plot3[i],s_plot4[i],int(s_plot5[i]),s_plot6[i],int(s_plot7[i]),int(s_plot8[i]), int(s_plot10[i]), s_plot11[i]);
-            t.push_back(T1[i]);
-            s_vec.push_back(s_plot9[i]);
-            s_vec2.push_back(s_plot3[i] + s_plot6[i]);
-            s_vec3.push_back(s_plot4[i]);
-            s_vec5.push_back(s_plot[i]);
+        if (fp2 == nullptr)
+        {
+            ROS_ERROR(
+                "Cannot open runtime timing log '%s'",
+                log_dir.c_str());
         }
-        fclose(fp2);
+        else
+        {
+            fprintf(fp2,"time_stamp, total time, scan point size, incremental time, search time, delete size, delete time, tree size st, tree size end, add point size, preprocess time\n");
+            for (int i = 0;i<time_log_counter; i++){
+                fprintf(fp2,"%0.8f,%0.8f,%d,%0.8f,%0.8f,%d,%0.8f,%d,%d,%d,%0.8f\n",T1[i],s_plot[i],int(s_plot2[i]),s_plot3[i],s_plot4[i],int(s_plot5[i]),s_plot6[i],int(s_plot7[i]),int(s_plot8[i]), int(s_plot10[i]), s_plot11[i]);
+                t.push_back(T1[i]);
+                s_vec.push_back(s_plot9[i]);
+                s_vec2.push_back(s_plot3[i] + s_plot6[i]);
+                s_vec3.push_back(s_plot4[i]);
+                s_vec5.push_back(s_plot[i]);
+            }
+            fclose(fp2);
+        }
     }
 
     return 0;

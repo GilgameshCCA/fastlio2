@@ -60,7 +60,7 @@ class Mid360Preprocessor {
 
   struct PointInfo {
     double range = 0;
-    double squared_distance = 0;
+    double distance = 0;
     double angle[2] = {0, 0};
     double intersect = 2;
     EdgeJumpType edge_jump[2] = {kNeighborNormal, kNeighborNormal};

@@ -6,6 +6,7 @@ option(FAST_LIO_ENABLE_SANITIZERS
   "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 include(CTest)
+include(GNUInstallDirs)
 
 if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release CACHE STRING
@@ -56,7 +57,8 @@ add_library(fast_lio_core_preprocess STATIC
 )
 target_include_directories(fast_lio_core_preprocess
   PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_include_directories(fast_lio_core_preprocess
   SYSTEM PUBLIC
@@ -67,7 +69,18 @@ target_link_libraries(fast_lio_core_preprocess
     Eigen3::Eigen
     ${PCL_COMMON_LIBRARY}
 )
+set_target_properties(fast_lio_core_preprocess PROPERTIES
+  POSITION_INDEPENDENT_CODE ON
+)
 fast_lio_enable_sanitizers(fast_lio_core_preprocess)
+
+install(TARGETS fast_lio_core_preprocess
+  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+)
+install(DIRECTORY include/fast_lio/
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/fast_lio
+)
 
 if(FAST_LIO_BUILD_TESTS)
   find_program(FAST_LIO_SHA256SUM_EXECUTABLE sha256sum)
@@ -219,7 +232,6 @@ if(FAST_LIO_BUILD_ROS1)
     ${MATPLOTLIB_CPP_INCLUDE_DIRS}
   )
   target_compile_definitions(fastlio_mapping PRIVATE
-    ROOT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/"
     MP_PROC_NUM=${FAST_LIO_MP_PROC_NUM}
   )
   if(FAST_LIO_MP_ENABLED)
@@ -238,12 +250,12 @@ if(FAST_LIO_BUILD_ROS1)
     Threads::Threads
   )
   if(FAST_LIO_BUILD_TESTS)
-    add_test(NAME invalid_config_startup_test
+    add_test(NAME ros1_node_startup_test
       COMMAND bash
-        ${CMAKE_CURRENT_SOURCE_DIR}/test/ros1_invalid_config_startup_test.sh
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/ros1_node_startup_test.sh
         $<TARGET_FILE:fastlio_mapping>
     )
-    set_tests_properties(invalid_config_startup_test PROPERTIES
+    set_tests_properties(ros1_node_startup_test PROPERTIES
       TIMEOUT 20
     )
 
@@ -271,14 +283,10 @@ if(FAST_LIO_BUILD_ROS1)
   fast_lio_enable_sanitizers(fastlio_mapping)
 
   install(TARGETS
-      fast_lio_core_preprocess
       fastlio_mapping
     ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
     LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
     RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
-  )
-  install(DIRECTORY include/fast_lio/
-    DESTINATION ${CATKIN_PACKAGE_INCLUDE_DESTINATION}
   )
   install(DIRECTORY
       config

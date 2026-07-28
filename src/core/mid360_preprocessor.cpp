@@ -161,7 +161,8 @@ void Mid360Preprocessor::processFeatures(
       const double vx = points[index].x - points[index + 1].x;
       const double vy = points[index].y - points[index + 1].y;
       const double vz = points[index].z - points[index + 1].z;
-      types[index].squared_distance = vx * vx + vy * vy + vz * vz;
+      types[index].distance =
+          std::sqrt(vx * vx + vy * vy + vz * vz);
     }
     const std::size_t last = points.size() - 1;
     types[last].range = std::sqrt(
@@ -233,13 +234,17 @@ void Mid360Preprocessor::giveFeatures(
         types[index].feature >= kRealPlane) {
       continue;
     }
-    if (types[index - 1].squared_distance < 1e-16 ||
-        types[index].squared_distance < 1e-16) {
+    if (types[index - 1].distance < 1e-16 ||
+        types[index].distance < 1e-16) {
       continue;
     }
 
     const Eigen::Vector3d point_vector(
         points[index].x, points[index].y, points[index].z);
+    const double point_norm = point_vector.norm();
+    if (point_norm == 0) {
+      continue;
+    }
     Eigen::Vector3d neighbor_vectors[2] = {
         Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero()};
     bool neighbor_is_valid[2] = {false, false};
@@ -261,11 +266,16 @@ void Mid360Preprocessor::giveFeatures(
           points[neighbor_index].y,
           points[neighbor_index].z);
       neighbor_vectors[neighbor] -= point_vector;
+      const double neighbor_norm =
+          neighbor_vectors[neighbor].norm();
+      if (neighbor_norm == 0) {
+        continue;
+      }
       neighbor_is_valid[neighbor] = true;
 
       types[index].angle[neighbor] =
           point_vector.dot(neighbor_vectors[neighbor]) /
-          point_vector.norm() / neighbor_vectors[neighbor].norm();
+          point_norm / neighbor_norm;
       if (types[index].angle[neighbor] < kCosine170Degrees) {
         types[index].edge_jump[neighbor] = kNeighbor180;
       } else if (
@@ -283,9 +293,9 @@ void Mid360Preprocessor::giveFeatures(
 
     if (types[index].edge_jump[kPrevious] == kNeighborNormal &&
         types[index].edge_jump[kNext] == kNeighborZero &&
-        types[index].squared_distance > 0.0225 &&
-        types[index].squared_distance >
-            4 * types[index - 1].squared_distance) {
+        types[index].distance > 0.0225 &&
+        types[index].distance >
+            4 * types[index - 1].distance) {
       if (types[index].intersect > kCosine160Degrees &&
           edgeJumpJudge(points, types, index, kPrevious)) {
         types[index].feature = kEdgeJump;
@@ -293,9 +303,9 @@ void Mid360Preprocessor::giveFeatures(
     } else if (
         types[index].edge_jump[kPrevious] == kNeighborZero &&
         types[index].edge_jump[kNext] == kNeighborNormal &&
-        types[index - 1].squared_distance > 0.0225 &&
-        types[index - 1].squared_distance >
-            4 * types[index].squared_distance) {
+        types[index - 1].distance > 0.0225 &&
+        types[index - 1].distance >
+            4 * types[index].distance) {
       if (types[index].intersect > kCosine160Degrees &&
           edgeJumpJudge(points, types, index, kNext)) {
         types[index].feature = kEdgeJump;
@@ -329,8 +339,8 @@ void Mid360Preprocessor::giveFeatures(
         types[index + 1].range < config_.blind) {
       continue;
     }
-    if (types[index - 1].squared_distance < 1e-8 ||
-        types[index].squared_distance < 1e-8) {
+    if (types[index - 1].distance < 1e-8 ||
+        types[index].distance < 1e-8) {
       continue;
     }
     if (types[index].feature != kNormal) {
@@ -338,12 +348,12 @@ void Mid360Preprocessor::giveFeatures(
     }
 
     const double ratio =
-        types[index - 1].squared_distance >
-            types[index].squared_distance
-        ? types[index - 1].squared_distance /
-            types[index].squared_distance
-        : types[index].squared_distance /
-            types[index - 1].squared_distance;
+        types[index - 1].distance >
+            types[index].distance
+        ? types[index - 1].distance /
+            types[index].distance
+        : types[index].distance /
+            types[index - 1].distance;
     if (types[index].intersect < kCosine172Point5Degrees &&
         ratio < kSmallPlaneRatio) {
       if (types[index - 1].feature == kNormal) {
@@ -430,7 +440,7 @@ int Mid360Preprocessor::planeJudge(
       direction.setZero();
       return 2;
     }
-    distances.push_back(types[next].squared_distance);
+    distances.push_back(types[next].distance);
   }
 
   double vx = 0;
@@ -452,7 +462,7 @@ int Mid360Preprocessor::planeJudge(
     if (two_distance >= group_distance) {
       break;
     }
-    distances.push_back(types[next].squared_distance);
+    distances.push_back(types[next].distance);
     ++next;
   }
 
@@ -484,7 +494,9 @@ int Mid360Preprocessor::planeJudge(
     }
   }
 
-  if (two_distance * two_distance / length_width < kPointToLineRatio) {
+  if (two_distance == 0 ||
+      (length_width > 0 &&
+       two_distance * two_distance / length_width < kPointToLineRatio)) {
     direction.setZero();
     return 0;
   }
@@ -540,12 +552,12 @@ bool Mid360Preprocessor::edgeJumpJudge(
 
   double first_distance =
       direction == kPrevious
-      ? types[index - 1].squared_distance
-      : types[index].squared_distance;
+      ? types[index - 1].distance
+      : types[index].distance;
   double second_distance =
       direction == kPrevious
-      ? types[index - 2].squared_distance
-      : types[index + 1].squared_distance;
+      ? types[index - 2].distance
+      : types[index + 1].distance;
   if (first_distance < second_distance) {
     const double temporary = first_distance;
     first_distance = second_distance;

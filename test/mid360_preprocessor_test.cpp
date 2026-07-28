@@ -2,6 +2,7 @@
 #include "fast_lio/core/sensor_data.hpp"
 
 #include <chrono>
+#include <cfenv>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -125,6 +126,26 @@ class Mid360PreprocessorTestAccess {
             Mid360Preprocessor::kNeighborZero &&
         type.edge_jump[Mid360Preprocessor::kNext] ==
             Mid360Preprocessor::kNeighborNormal;
+  }
+
+  // Reports whether all cached feature-geometry values remain finite.
+  static bool hasFiniteGeometry(
+      const Mid360Preprocessor& preprocessor) {
+    for (const std::vector<Mid360Preprocessor::PointInfo>& types :
+         preprocessor.point_types_) {
+      for (const Mid360Preprocessor::PointInfo& type : types) {
+        if (!std::isfinite(type.range) ||
+            !std::isfinite(type.distance) ||
+            !std::isfinite(
+                type.angle[Mid360Preprocessor::kPrevious]) ||
+            !std::isfinite(
+                type.angle[Mid360Preprocessor::kNext]) ||
+            !std::isfinite(type.intersect)) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 };
 
@@ -627,6 +648,61 @@ void testFeatureDefectCases() {
       "blind-neighbor paths were not executed");
 }
 
+// Covers zero-norm and closed-group inputs without floating-point exceptions.
+void testFiniteFeatureGeometry() {
+  PointCloud output;
+  Mid360Preprocessor preprocessor({true, 4, 0, 3});
+
+  Mid360Frame origin{};
+  origin.points.push_back(makePoint(99, 99, 99, 0));
+  origin.points.push_back(makePoint(-0.3f, 0.05f, 0, 1));
+  origin.points.push_back(makePoint(-0.2f, 0.02f, 0, 2));
+  origin.points.push_back(makePoint(-0.1f, 0, 0, 3));
+  origin.points.push_back(makePoint(0, 0, 0, 4));
+  origin.points.push_back(makePoint(0.1f, 0, 0, 5));
+  origin.points.push_back(makePoint(0.2f, 0.02f, 0, 6));
+  origin.points.push_back(makePoint(0.3f, 0.05f, 0, 7));
+
+  std::feclearexcept(FE_ALL_EXCEPT);
+  preprocessor.process(origin, output);
+  const int origin_exceptions =
+      std::fetestexcept(FE_INVALID | FE_DIVBYZERO);
+  const bool origin_is_finite =
+      Mid360PreprocessorTestAccess::hasFiniteGeometry(preprocessor);
+
+  Mid360Frame closed_group{};
+  closed_group.points.push_back(makePoint(99, 99, 99, 0));
+  closed_group.points.push_back(makePoint(10, 0, 0, 1));
+  closed_group.points.push_back(makePoint(10.02f, 0, 0, 2));
+  closed_group.points.push_back(makePoint(10.04f, 0.01f, 0, 3));
+  closed_group.points.push_back(makePoint(10.06f, 0.02f, 0, 4));
+  closed_group.points.push_back(makePoint(10.08f, 0.01f, 0, 5));
+  closed_group.points.push_back(makePoint(10.1f, 0, 0, 6));
+  closed_group.points.push_back(makePoint(10.08f, -0.01f, 0, 7));
+  closed_group.points.push_back(makePoint(10.04f, -0.01f, 0, 8));
+  closed_group.points.push_back(makePoint(10, 0, 0, 9));
+
+  std::feclearexcept(FE_ALL_EXCEPT);
+  preprocessor.process(closed_group, output);
+  const int closed_group_exceptions =
+      std::fetestexcept(FE_INVALID | FE_DIVBYZERO);
+  const bool closed_group_is_finite =
+      Mid360PreprocessorTestAccess::hasFiniteGeometry(preprocessor);
+
+  require(
+      origin_exceptions == 0,
+      "origin feature geometry raised an invalid floating-point operation");
+  require(
+      origin_is_finite,
+      "origin feature geometry produced a non-finite value");
+  require(
+      closed_group_exceptions == 0,
+      "closed feature group raised an invalid floating-point operation");
+  require(
+      closed_group_is_finite,
+      "closed feature group produced a non-finite value");
+}
+
 template <typename Factory>
 void requireInvalidConfig(Factory factory, const char* description) {
   bool threw = false;
@@ -802,6 +878,7 @@ int main() {
   run("plane interruption golden", testPlaneInterruptionGolden);
   run("feature scan boundaries", testFeatureScanBoundaries);
   run("feature defect cases", testFeatureDefectCases);
+  run("finite feature geometry", testFiniteFeatureGeometry);
   run("config validation", testConfigValidation);
   run("capacity stability 10000 frames", testCapacityStability);
   run("representative 100000-point throughput",
