@@ -2,26 +2,27 @@
 
 ## 当前阶段
 
-一期重构任务 0.1 至 7.4 已全部完成并归档。实现检查点为
-`ae3e6508d3c8486ef6c10b2fbdad880e8d7f91ac`；完整一期交付由归档任务文档和提交信息为
-`milestone(phase1): complete Mid-360 preprocessing refactor` 的最终 Git 里程碑共同标识。
+一期实现、复审修复、验证和文档归档均已完成。最后一个代码提交为
+`3ad1f98027316fd3a5b05f2bff11351b799d404e`；完整一期交付以 annotated tag
+`phase1-final` 为唯一最终 Git 里程碑。原提交
+`0b54e9061e1f7672e6bacab52547b99bbb64e5d9` 仅保留为首次归档历史检查点。
 
 ## 最近交付
 
-- 提取不依赖 ROS、catkin 或 Livox 消息类型的 C++17 Mid-360 预处理核心，并以固定 fixture 验证默认与特征路径。
-- 增加临时 ROS 1 `CustomMsg` 薄适配；生产节点只保留 Mid-360 输入，旧预处理器和非 Mid-360 资源已删除。
-- 完成最终技术验收、范围审查和实现检查点提交。
-- 同步交接、阶段日志、功能索引、项目结构和 README；README 已删除失效的非 Mid-360 使用命令。
-- 将一期任务文档移动到 `重构执行文档/归档/`，删除原位置副本并修复仓库内全部引用。
-- 完成归档后总审计并建立最终一期 Git 里程碑。
+- 保持一期欧氏距离和特征分类语义，补齐 Previous/Next edge、小平面、零范数和扫描线容量回归测试。
+- 修复点云时间回退时的队列配对，捕获非法预处理参数，并补齐 Release、OpenMP、PIC、安装和依赖闭包。
+- 提取 `src/ros1/runtime_paths.*`，默认将 PCD 和运行日志写入 `$ROS_HOME/fast_lio`，不再依赖编译时源码目录。
+- 将 4 个 ROS/catkin 测试接入 xUnit；纯核心安装支持 `find_package(fast_lio CONFIG)` 和 `fast_lio::core_preprocess`。
+- 完成四轮复审修复后的集中式文档同步，并以 `phase1-final` 标识最终交付。
 
 ## 验证结果
 
-- fixture SHA-256 与基线提交一致；普通核心测试和金标准全部通过。
-- ASan、UBSan、LSan 无报告；三类缺陷用例与连续 10000 帧容量测试通过。
-- `fastlio_mapping` 和 ROS 1 适配测试构建成功，适配 CTest 通过。
-- `roslaunch fast_lio mapping_mid360.launch rviz:=false` 启动后稳定存活 5 秒，收到 SIGINT 后 1 秒内以状态 0 退出，无 ERROR/FATAL。
-- 最终 diff、依赖闭包和范围审查通过；IKFoM、ikd-Tree、EKF、匹配、建图与发布算法没有修改。
+- 14 项 fixture SHA-256 通过；原始 4 项相对基线
+  `5a10f0d4e91aecabb1f37f171eddbb9f6220ce69` 未变化。
+- Release 核心 CTest 1/1、ASan/UBSan/LSan CTest 1/1 均通过；距离平方反向突变会被 3 项阈值测试拒绝。
+- ROS/catkin CTest 4/4 通过，`catkin_make run_tests` 生成 4 项 xUnit，0 错误、0 失败。
+- 纯核心安装、CMake Config 消费和静态库 PIC 验证通过；关闭测试的 catkin 安装为 0 项测试。
+- 隐藏构建源码后，安装节点仍能启动并创建运行输出；动态依赖和 `git diff --check` 通过。
 
 ## 当前风险
 
@@ -30,4 +31,5 @@
 
 ## 下一步
 
-一期没有遗留任务。进入二期前先建立新的阶段任务文档并确认范围；不得把一期明确排除的 ROS 2、完整核心库或 IMU/同步解耦写成既有能力。
+一期没有已知未收尾事项。开始二期实现前，先审查并确认尚未纳入版本控制的
+`重构文档/重构执行文档/二期重构任务.md`；不得把一期明确排除的能力写成既有实现。

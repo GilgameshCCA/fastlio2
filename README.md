@@ -5,11 +5,11 @@
 消息类型的 C++17 预处理核心，并保留 ROS 1 节点作为临时回归入口；
 ROS 2、完整 FAST-LIO2 核心库和 IMU/同步解耦尚未实现。
 
-一期实现检查点为
-`ae3e6508d3c8486ef6c10b2fbdad880e8d7f91ac`；完整一期交付由归档任务文档和提交信息为
-`milestone(phase1): complete Mid-360 preprocessing refactor` 的最终 Git
-里程碑共同标识。当前没有真实 Mid-360 数据，因此验收结论只覆盖模块、
-构建、适配和无输入启停，不代表真实场景定位精度或完整端到端等价。详细状态见
+一期最后代码提交为
+`3ad1f98027316fd3a5b05f2bff11351b799d404e`，完整一期交付由 annotated tag
+`phase1-final` 唯一标识；首次归档提交 `0b54e9061e1f7672e6bacab52547b99bbb64e5d9`
+只作为历史检查点保留。当前没有真实 Mid-360 数据，因此验收结论只覆盖模块、
+构建、适配、安装和无输入启停，不代表真实场景定位精度或完整端到端等价。详细状态见
 [一期重构任务](重构文档/重构执行文档/归档/一期重构任务.md)，简要说明见
 [一期完成内容总结](重构文档/重构执行文档/重构已完成内容总结.md)。
 
@@ -80,6 +80,10 @@ ROS 2、完整 FAST-LIO2 核心库和 IMU/同步解耦尚未实现。
 **Ubuntu >= 16.04**
 
 For **Ubuntu 18.04 or higher**, the **default** PCL and Eigen is enough for FAST-LIO to work normally.
+
+The build requires **CMake >= 3.13** and a compiler with **C++17** support.
+Ubuntu 16.04 is usable only with a toolchain meeting those minimum versions;
+its distribution defaults are not sufficient.
 
 ROS >= Melodic is required only for the temporary ROS 1 regression node, not
 for the pure preprocessing-core build.
@@ -157,10 +161,27 @@ The preprocessing core can be configured, built and tested without ROS or Livox:
 ```bash
 cmake -S . -B build/core \
   -DFAST_LIO_BUILD_ROS1=OFF \
-  -DBUILD_TESTING=ON
+  -DBUILD_TESTING=ON \
+  -DCMAKE_BUILD_TYPE=Release
 cmake --build build/core --target mid360_preprocessor_test
 cmake -E chdir build/core ctest --output-on-failure
 ```
+
+To install the standalone preprocessing core:
+
+```bash
+cmake -S . -B build/core \
+  -DFAST_LIO_BUILD_ROS1=OFF \
+  -DBUILD_TESTING=OFF \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=<FAST_LIO_CORE_INSTALL_PREFIX>
+cmake --build build/core --target install
+```
+
+Consumers can then use `find_package(fast_lio CONFIG REQUIRED)` and link
+`fast_lio::core_preprocess`. This package exports only the Mid-360
+preprocessing core; it does not export the ROS node or a complete FAST-LIO2
+algorithm API.
 
 ### 2.3 Temporary ROS 1 regression build
 
@@ -172,13 +193,26 @@ Clone the repository and build the current ROS 1 regression node with catkin:
     cd FAST_LIO
     git submodule update --init
     cd ../..
-    catkin_make
+    catkin_make -DCMAKE_BUILD_TYPE=Release
     source devel/setup.bash
 ```
 - Remember to source `livox_ros_driver` before configuring or building the ROS 1 target.
 - This ROS 1 node is a regression entry for the current refactor; it is not the final middleware boundary.
 - If you want to use a custom build of PCL, add the following line to ~/.bashrc
 ```export PCL_ROOT={CUSTOM_PCL_PATH}```
+
+Run the ROS/catkin regression suite and inspect its xUnit summary with:
+
+```bash
+catkin_make run_tests
+catkin_test_results --all build/test_results
+```
+
+The current suite reports four test cases. With
+`CATKIN_ENABLE_TESTING=OFF`, no test target is built. `catkin_make install`
+installs the node, core archive, public core headers, config, launch and RViz
+resources.
+
 ## 3. Run the Mid-360 ROS 1 regression entry
 
 The current node accepts only `livox_ros_driver/CustomMsg`. Configure the
@@ -206,9 +240,11 @@ roslaunch fast_lio mapping_mid360.launch rviz:=false
 ### 3.1 PCD file save
 
 Set `pcd_save/pcd_save_en` in `config/mid360.yaml` to `true`. All scans in the
-global frame are accumulated and written under `FAST_LIO/PCD/` when the node
-terminates. Long runs can consume substantial memory when the interval is
-`-1`.
+global frame are accumulated and written under `<output-root>/PCD/` when the
+node terminates. Set `common/output_directory` to choose the output root. An
+empty value uses `$ROS_HOME/fast_lio`; if `ROS_HOME` is unset, it uses
+`<cwd>/fast_lio`. Runtime logs use the sibling `<output-root>/Log/` directory.
+Long runs can consume substantial memory when the interval is `-1`.
 
 *Tips for pcl_viewer:*
 - change what to visualize/color by pressing keyboard 1,2,3,4,5 when pcl_viewer is running. 
@@ -223,10 +259,13 @@ terminates. Long runs can consume substantial memory when the interval is
 ## 4. Validation data
 
 This branch does not bundle a verified real Mid-360 rosbag. Phase-1 regression
-coverage uses the fixed CSV fixtures under
-`test/data/mid360_preprocessor/`, plus ROS 1 adapter tests and a no-input
-startup/shutdown test. These checks do not establish real-world localization
-accuracy.
+coverage uses 14 hashed CSV files under `test/data/mid360_preprocessor/`.
+The original default/feature input and expected-output files were fixed by
+baseline commit `5a10f0d4e91aecabb1f37f171eddbb9f6220ce69`;
+the directed edge, wire, small-plane and plane-interruption fixtures were added
+during review closure. The suite also includes ROS 1 adapter, runtime-path and
+no-input startup/shutdown tests. These checks do not establish real-world
+localization accuracy.
 
 ## 5. Upstream historical UAV demonstration
 
