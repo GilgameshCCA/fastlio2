@@ -1,0 +1,21 @@
+@PACKAGE_INIT@
+
+# Standalone preprocessing-core package contract:
+# - Exposes fast_lio::core_preprocess.
+# - Resolves Eigen and the PCL common component for consumers.
+# - Does not expose the ROS node, adapter, or a complete FAST-LIO2 core API.
+include(CMakeFindDependencyMacro)
+find_dependency(Eigen3 3.1)
+find_dependency(PCL 1.8 COMPONENTS common)
+
+if(NOT TARGET fast_lio::pcl_common)
+  add_library(fast_lio::pcl_common INTERFACE IMPORTED)
+  set_target_properties(fast_lio::pcl_common PROPERTIES
+    INTERFACE_INCLUDE_DIRECTORIES "${PCL_INCLUDE_DIRS}"
+    INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${PCL_INCLUDE_DIRS}"
+    INTERFACE_LINK_LIBRARIES "${PCL_COMMON_LIBRARY}"
+  )
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/fast_lioCoreTargets.cmake")
+check_required_components(fast_lio)

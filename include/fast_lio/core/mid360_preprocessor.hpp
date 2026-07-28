@@ -28,7 +28,7 @@ struct Mid360PreprocessorConfig {
   int scan_lines;
   // Points closer than this distance in metres are ignored.
   double blind;
-  // Keeps every Nth valid point on the non-feature path.
+  // Sampling interval for default points and feature-path surface points.
   int point_filter_num;
 };
 
@@ -116,7 +116,7 @@ class Mid360Preprocessor {
   // Groups valid points by scan line and runs feature classification.
   void processFeatures(const Mid360Frame& frame, PointCloud& output);
 
-  // Appends selected plane, edge, and wire features for one scan line.
+  // Classifies one scan line and appends its sampled surface points.
   void giveFeatures(
       const PointCloud& points,
       std::vector<PointInfo>& types,

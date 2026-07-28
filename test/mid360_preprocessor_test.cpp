@@ -572,6 +572,81 @@ void testSmallPlaneGolden() {
       "NNRRRNN");
 }
 
+// Locks Euclidean distance at the previous-edge 0.10/0.02 threshold.
+void testPreviousEdgeDistanceThreshold() {
+  PointCloud output;
+
+  Mid360Frame previous_edge{};
+  previous_edge.points.push_back(makePoint(99, 99, 99, 0));
+  previous_edge.points.push_back(makePoint(10, 0.06f, 0, 1));
+  previous_edge.points.push_back(makePoint(10, 0.04f, 0, 2));
+  previous_edge.points.push_back(makePoint(10, 0.02f, 0, 3));
+  previous_edge.points.push_back(makePoint(10, 0, 0, 4));
+  previous_edge.points.push_back(makePoint(10.1f, 0, 0, 5));
+  previous_edge.points.push_back(makePoint(12, 1, 0, 6));
+  previous_edge.points.push_back(makePoint(13, 0, 0, 7));
+
+  Mid360Preprocessor previous_preprocessor({true, 4, 0.5, 3});
+  previous_preprocessor.process(previous_edge, output);
+  require(
+      Mid360PreprocessorTestAccess::featureSequence(
+          previous_preprocessor, 0) == "NNNJNNN",
+      "0.10/0.02 previous-edge threshold lost Euclidean semantics");
+  require(
+      Mid360PreprocessorTestAccess::isPreviousEdgeJump(
+          previous_preprocessor, 0, 3),
+      "0.10/0.02 previous-edge direction was not accepted");
+}
+
+// Locks Euclidean distance at the next-edge 0.10/0.02 threshold.
+void testNextEdgeDistanceThreshold() {
+  PointCloud output;
+  Mid360Frame next_edge{};
+  next_edge.points.push_back(makePoint(99, 99, 99, 0));
+  next_edge.points.push_back(makePoint(10.3f, 0, 0, 1));
+  next_edge.points.push_back(makePoint(10.2f, 0, 0, 2));
+  next_edge.points.push_back(makePoint(10.1f, 0, 0, 3));
+  next_edge.points.push_back(makePoint(10, 0, 0, 4));
+  next_edge.points.push_back(makePoint(10, 0.02f, 0, 5));
+  next_edge.points.push_back(makePoint(10, 0.04f, 0, 6));
+  next_edge.points.push_back(makePoint(10, 0.06f, 0, 7));
+
+  Mid360Preprocessor next_preprocessor({true, 4, 0.5, 3});
+  next_preprocessor.process(next_edge, output);
+  require(
+      Mid360PreprocessorTestAccess::featureSequence(
+          next_preprocessor, 0) == "NNNJNNN",
+      "0.10/0.02 next-edge threshold lost Euclidean semantics");
+  require(
+      Mid360PreprocessorTestAccess::isNextEdgeJump(
+          next_preprocessor, 0, 3),
+      "0.10/0.02 next-edge direction was not accepted");
+}
+
+// Locks Euclidean distance at the small-plane 0.11/0.10 ratio threshold.
+void testSmallPlaneDistanceThreshold() {
+  PointCloud output;
+  Mid360Frame small_plane{};
+  small_plane.points.push_back(makePoint(99, 99, 99, 0));
+  small_plane.points.push_back(makePoint(10, 0.31f, 0, 1));
+  small_plane.points.push_back(makePoint(10, 0.21f, 0, 2));
+  small_plane.points.push_back(makePoint(10, 0.11f, 0, 3));
+  small_plane.points.push_back(makePoint(10, 0, 0, 4));
+  small_plane.points.push_back(makePoint(10, -0.1f, 0, 5));
+  small_plane.points.push_back(makePoint(10, -0.2f, 0, 6));
+  small_plane.points.push_back(makePoint(10, -0.3f, 0, 7));
+
+  Mid360Preprocessor small_plane_preprocessor({true, 4, 0.5, 3});
+  small_plane_preprocessor.process(small_plane, output);
+  require(
+      Mid360PreprocessorTestAccess::featureSequence(
+          small_plane_preprocessor, 0) == "NNRRRNN",
+      "0.11/0.10 small-plane threshold lost Euclidean semantics");
+  require(
+      output.size() == 1,
+      "0.11/0.10 small-plane threshold produced the wrong output count");
+}
+
 void testPlaneInterruptionGolden() {
   runDirectedFeatureGolden(
       "feature_plane_interruption_input.csv",
@@ -781,6 +856,52 @@ void requireLogicalSizesBounded(
   }
 }
 
+// Prevents scan-line scratch capacity from scaling as lines times frame size.
+void testScanCapacityBound() {
+  constexpr std::size_t kPointCount = 4096;
+  constexpr std::size_t kScanLines = 128;
+  Mid360Frame frame{};
+  frame.points.reserve(kPointCount + 1);
+  frame.points.push_back(makePoint(99, 99, 99, 0));
+  for (std::size_t index = 0; index < kPointCount; ++index) {
+    const std::uint8_t line =
+        static_cast<std::uint8_t>(index % kScanLines);
+    frame.points.push_back(makePoint(
+        5.0f + 0.001f * static_cast<float>(index),
+        0.01f * static_cast<float>(line),
+        0,
+        static_cast<std::uint32_t>(index + 1),
+        line));
+  }
+
+  PointCloud output;
+  Mid360Preprocessor default_preprocessor(
+      {false, static_cast<int>(kScanLines), 0.5, 3});
+  default_preprocessor.process(frame, output);
+  const Mid360PreprocessorInternalSnapshot default_snapshot =
+      Mid360PreprocessorTestAccess::snapshot(default_preprocessor);
+  std::size_t default_scan_capacity = 0;
+  for (std::size_t capacity : default_snapshot.scan_capacities) {
+    default_scan_capacity += capacity;
+  }
+  require(
+      default_scan_capacity == 0,
+      "non-feature path reserved unused per-line point storage");
+
+  Mid360Preprocessor feature_preprocessor(
+      {true, static_cast<int>(kScanLines), 0.5, 3});
+  feature_preprocessor.process(frame, output);
+  const Mid360PreprocessorInternalSnapshot feature_snapshot =
+      Mid360PreprocessorTestAccess::snapshot(feature_preprocessor);
+  std::size_t feature_scan_capacity = 0;
+  for (std::size_t capacity : feature_snapshot.scan_capacities) {
+    feature_scan_capacity += capacity;
+  }
+  require(
+      feature_scan_capacity <= 2 * frame.points.size(),
+      "feature path retained line-count times frame-size capacity");
+}
+
 void testCapacityStability() {
   const Mid360Frame maximum_test_input = readInput("feature_input.csv");
   Mid360Preprocessor preprocessor({true, 4, 0.5, 3});
@@ -875,11 +996,16 @@ int main() {
   run("next-side edge golden", testNextEdgeGolden);
   run("wire golden", testWireGolden);
   run("small-plane golden", testSmallPlaneGolden);
+  run("previous-edge distance threshold",
+      testPreviousEdgeDistanceThreshold);
+  run("next-edge distance threshold", testNextEdgeDistanceThreshold);
+  run("small-plane distance threshold", testSmallPlaneDistanceThreshold);
   run("plane interruption golden", testPlaneInterruptionGolden);
   run("feature scan boundaries", testFeatureScanBoundaries);
   run("feature defect cases", testFeatureDefectCases);
   run("finite feature geometry", testFiniteFeatureGeometry);
   run("config validation", testConfigValidation);
+  run("scan capacity bound", testScanCapacityBound);
   run("capacity stability 10000 frames", testCapacityStability);
   run("representative 100000-point throughput",
       testRepresentativeFrameThroughput);

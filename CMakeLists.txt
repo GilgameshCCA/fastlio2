@@ -1,11 +1,12 @@
 cmake_minimum_required(VERSION 3.13)
-project(fast_lio LANGUAGES C CXX)
+project(fast_lio VERSION 0.0.0 LANGUAGES C CXX)
 
 option(FAST_LIO_BUILD_ROS1 "Build the ROS 1 node and adapter" ON)
 option(FAST_LIO_ENABLE_SANITIZERS
   "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 include(CTest)
+include(CMakePackageConfigHelpers)
 include(GNUInstallDirs)
 
 if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
@@ -39,6 +40,15 @@ else()
   find_package(PCL 1.8 REQUIRED COMPONENTS common)
 endif()
 
+if(NOT TARGET fast_lio::pcl_common)
+  add_library(fast_lio::pcl_common INTERFACE IMPORTED GLOBAL)
+  set_target_properties(fast_lio::pcl_common PROPERTIES
+    INTERFACE_INCLUDE_DIRECTORIES "${PCL_INCLUDE_DIRS}"
+    INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${PCL_INCLUDE_DIRS}"
+    INTERFACE_LINK_LIBRARIES "${PCL_COMMON_LIBRARY}"
+  )
+endif()
+
 function(fast_lio_enable_sanitizers target_name)
   if(FAST_LIO_ENABLE_SANITIZERS)
     target_compile_options(${target_name} PRIVATE
@@ -55,32 +65,55 @@ endfunction()
 add_library(fast_lio_core_preprocess STATIC
   src/core/mid360_preprocessor.cpp
 )
+target_compile_features(fast_lio_core_preprocess PUBLIC cxx_std_17)
 target_include_directories(fast_lio_core_preprocess
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
-target_include_directories(fast_lio_core_preprocess
-  SYSTEM PUBLIC
-    ${PCL_INCLUDE_DIRS}
-)
 target_link_libraries(fast_lio_core_preprocess
   PUBLIC
     Eigen3::Eigen
-    ${PCL_COMMON_LIBRARY}
+    fast_lio::pcl_common
 )
 set_target_properties(fast_lio_core_preprocess PROPERTIES
+  EXPORT_NAME core_preprocess
   POSITION_INDEPENDENT_CODE ON
 )
 fast_lio_enable_sanitizers(fast_lio_core_preprocess)
 
+set(FAST_LIO_CMAKE_INSTALL_DIR
+  "${CMAKE_INSTALL_LIBDIR}/cmake/fast_lio")
 install(TARGETS fast_lio_core_preprocess
+  EXPORT fast_lioCoreTargets
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
 install(DIRECTORY include/fast_lio/
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/fast_lio
 )
+if(NOT FAST_LIO_BUILD_ROS1)
+  install(EXPORT fast_lioCoreTargets
+    FILE fast_lioCoreTargets.cmake
+    NAMESPACE fast_lio::
+    DESTINATION ${FAST_LIO_CMAKE_INSTALL_DIR}
+  )
+  configure_package_config_file(
+    cmake/fast_lioConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/fast_lioConfig.cmake"
+    INSTALL_DESTINATION ${FAST_LIO_CMAKE_INSTALL_DIR}
+  )
+  write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/fast_lioConfigVersion.cmake"
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+  )
+  install(FILES
+      "${CMAKE_CURRENT_BINARY_DIR}/fast_lioConfig.cmake"
+      "${CMAKE_CURRENT_BINARY_DIR}/fast_lioConfigVersion.cmake"
+    DESTINATION ${FAST_LIO_CMAKE_INSTALL_DIR}
+  )
+endif()
 
 if(FAST_LIO_BUILD_TESTS)
   find_program(FAST_LIO_SHA256SUM_EXECUTABLE sha256sum)
@@ -99,13 +132,15 @@ if(FAST_LIO_BUILD_TESTS)
   )
   fast_lio_enable_sanitizers(mid360_preprocessor_test)
 
-  add_test(NAME mid360_preprocessor_test
-    COMMAND mid360_preprocessor_test
-  )
-  set_tests_properties(mid360_preprocessor_test PROPERTIES
-    WORKING_DIRECTORY
-      ${CMAKE_CURRENT_SOURCE_DIR}/test/data/mid360_preprocessor
-  )
+  if(NOT FAST_LIO_BUILD_ROS1)
+    add_test(NAME mid360_preprocessor_test
+      COMMAND mid360_preprocessor_test
+    )
+    set_tests_properties(mid360_preprocessor_test PROPERTIES
+      WORKING_DIRECTORY
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/data/mid360_preprocessor
+    )
+  endif()
 endif()
 
 if(FAST_LIO_BUILD_ROS1)
@@ -123,11 +158,11 @@ if(FAST_LIO_BUILD_ROS1)
     roscpp
     rospy
     std_msgs
+    pcl_conversions
     pcl_ros
     tf
     livox_ros_driver
     message_generation
-    eigen_conversions
   )
 
   add_message_files(
@@ -203,10 +238,6 @@ if(FAST_LIO_BUILD_ROS1)
     )
     fast_lio_enable_sanitizers(runtime_paths_test)
 
-    add_test(NAME runtime_paths_test
-      COMMAND runtime_paths_test
-    )
-
     add_executable(mid360_message_adapter_test
       test/mid360_message_adapter_test.cpp
     )
@@ -218,13 +249,6 @@ if(FAST_LIO_BUILD_ROS1)
     )
     fast_lio_enable_sanitizers(mid360_message_adapter_test)
 
-    add_test(NAME mid360_message_adapter_test
-      COMMAND mid360_message_adapter_test
-    )
-    set_tests_properties(mid360_message_adapter_test PROPERTIES
-      WORKING_DIRECTORY
-        ${CMAKE_CURRENT_SOURCE_DIR}/test/data/mid360_preprocessor
-    )
   endif()
 
   include(ProcessorCount)
@@ -281,36 +305,78 @@ if(FAST_LIO_BUILD_ROS1)
     Threads::Threads
   )
   if(FAST_LIO_BUILD_TESTS)
-    add_test(NAME ros1_node_startup_test
-      COMMAND bash
-        ${CMAKE_CURRENT_SOURCE_DIR}/test/ros1_node_startup_test.sh
-        $<TARGET_FILE:fastlio_mapping>
-    )
-    set_tests_properties(ros1_node_startup_test PROPERTIES
-      TIMEOUT 20
-    )
+    # Registers one existing test command with catkin's xUnit pipeline.
+    # COMMAND and DEPENDENCIES are required; WORKING_DIRECTORY is optional.
+    # Configuration fails on missing or unknown arguments.
+    # Example:
+    #   fast_lio_add_catkin_xunit_test(
+    #     core COMMAND "\"$<TARGET_FILE:core_test>\""
+    #     DEPENDENCIES core_test)
+    function(fast_lio_add_catkin_xunit_test test_name)
+      cmake_parse_arguments(
+        TEST "" "COMMAND;WORKING_DIRECTORY" "DEPENDENCIES" ${ARGN})
+      if(NOT TEST_COMMAND
+         OR NOT TEST_DEPENDENCIES
+         OR TEST_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR
+          "fast_lio_add_catkin_xunit_test requires COMMAND and DEPENDENCIES")
+      endif()
 
-    if(TARGET tests)
-      add_dependencies(tests
-        mid360_preprocessor_test
-        mid360_message_adapter_test
-        runtime_paths_test
-        fastlio_mapping
+      set(xunit_filename "fast_lio-${test_name}.xml")
+      set(xunit_path
+        "${CATKIN_TEST_RESULTS_DIR}/${PROJECT_NAME}/${xunit_filename}")
+      set(test_runner
+        "\"${PYTHON_EXECUTABLE}\" "
+        "\"${CMAKE_CURRENT_SOURCE_DIR}/test/run_test_with_xunit.py\" "
+        "--output \"${xunit_path}\" --name \"${test_name}\" -- "
+        "${TEST_COMMAND}"
       )
-    endif()
-    if(TARGET run_tests)
-      add_custom_target(run_tests_fast_lio_ctest
-        COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        DEPENDS
-          mid360_preprocessor_test
-          mid360_message_adapter_test
-          runtime_paths_test
-          fastlio_mapping
-        USES_TERMINAL
+      string(CONCAT test_runner ${test_runner})
+
+      set(catkin_test_arguments
+        COMMAND "${test_runner}"
+        DEPENDENCIES ${TEST_DEPENDENCIES}
       )
-      add_dependencies(run_tests run_tests_fast_lio_ctest)
-    endif()
+      if(TEST_WORKING_DIRECTORY)
+        list(APPEND catkin_test_arguments
+          WORKING_DIRECTORY "${TEST_WORKING_DIRECTORY}")
+      endif()
+      catkin_run_tests_target(
+        "fast_lio" "${test_name}" "${xunit_filename}"
+        ${catkin_test_arguments}
+      )
+      add_dependencies(tests ${TEST_DEPENDENCIES})
+    endfunction()
+
+    fast_lio_add_catkin_xunit_test(
+      mid360_preprocessor_test
+      COMMAND "\"$<TARGET_FILE:mid360_preprocessor_test>\""
+      DEPENDENCIES mid360_preprocessor_test
+      WORKING_DIRECTORY
+        "${CMAKE_CURRENT_SOURCE_DIR}/test/data/mid360_preprocessor"
+    )
+    fast_lio_add_catkin_xunit_test(
+      runtime_paths_test
+      COMMAND "\"$<TARGET_FILE:runtime_paths_test>\""
+      DEPENDENCIES runtime_paths_test
+    )
+    fast_lio_add_catkin_xunit_test(
+      mid360_message_adapter_test
+      COMMAND "\"$<TARGET_FILE:mid360_message_adapter_test>\""
+      DEPENDENCIES mid360_message_adapter_test
+      WORKING_DIRECTORY
+        "${CMAKE_CURRENT_SOURCE_DIR}/test/data/mid360_preprocessor"
+    )
+    fast_lio_add_catkin_xunit_test(
+      ros1_node_startup_test
+      COMMAND
+        "bash \"${CMAKE_CURRENT_SOURCE_DIR}/test/ros1_node_startup_test.sh\" \"$<TARGET_FILE:fastlio_mapping>\""
+      DEPENDENCIES fastlio_mapping
+    )
+    set_tests_properties(
+      _ctest_fast_lio_fast_lio_ros1_node_startup_test
+      PROPERTIES TIMEOUT 20
+    )
   endif()
 
   fast_lio_enable_sanitizers(fastlio_mapping)

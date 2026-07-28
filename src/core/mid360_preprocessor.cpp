@@ -87,7 +87,6 @@ void Mid360Preprocessor::process(
   full_points_.resize(frame.points.size());
   for (PointCloud& scan : scan_points_) {
     scan.clear();
-    scan.reserve(frame.points.size());
   }
   for (std::vector<PointInfo>& types : point_types_) {
     types.clear();
