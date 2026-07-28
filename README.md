@@ -1,3 +1,17 @@
+# FAST-LIO — Mid-360 一期重构分支
+
+当前生产输入只支持 Livox Mid-360 的
+`livox_ros_driver/CustomMsg`。一期已经提取不依赖 ROS、catkin 或 Livox
+消息类型的 C++17 预处理核心，并保留 ROS 1 节点作为临时回归入口；
+ROS 2、完整 FAST-LIO2 核心库和 IMU/同步解耦尚未实现。
+
+一期实现检查点为
+`ae3e6508d3c8486ef6c10b2fbdad880e8d7f91ac`；完整一期交付由归档任务文档和提交信息为
+`milestone(phase1): complete Mid-360 preprocessing refactor` 的最终 Git
+里程碑共同标识。当前没有真实 Mid-360 数据，因此验收结论只覆盖模块、
+构建、适配和无输入启停，不代表真实场景定位精度或完整端到端等价。详细状态见
+[一期重构任务](重构文档/重构执行文档/归档/一期重构任务.md)。
+
 ## Related Works and Extended Application
 
 **SLAM:**
@@ -41,7 +55,7 @@
 **New Features:**
 1. Incremental mapping using [ikd-Tree](https://github.com/hku-mars/ikd-Tree), achieve faster speed and over 100Hz LiDAR rate.
 2. Direct odometry (scan to map) on Raw LiDAR points (feature extraction can be disabled), achieving better accuracy.
-3. Since no requirements for feature extraction, FAST-LIO2 can support many types of LiDAR including spinning (Velodyne, Ouster) and solid-state (Livox Avia, Horizon, MID-70) LiDARs, and can be easily extended to support more LiDARs.
+3. Upstream FAST-LIO2 can be extended to multiple LiDAR families. This refactored branch intentionally retains only Livox Mid-360 input in phase 1.
 4. Support external IMU.
 5. Support ARM-based platforms including Khadas VIM3, Nivida TX2, Raspberry Pi 4B(8G RAM).
 
@@ -61,12 +75,14 @@
 </div> -->
 
 ## 1. Prerequisites
-### 1.1 **Ubuntu** and **ROS**
+### 1.1 **Ubuntu** and temporary **ROS 1** regression dependencies
 **Ubuntu >= 16.04**
 
 For **Ubuntu 18.04 or higher**, the **default** PCL and Eigen is enough for FAST-LIO to work normally.
 
-ROS    >= Melodic. [ROS Installation](http://wiki.ros.org/ROS/Installation)
+ROS >= Melodic is required only for the temporary ROS 1 regression node, not
+for the pure preprocessing-core build.
+[ROS Installation](http://wiki.ros.org/ROS/Installation)
 
 ### 1.2. **PCL && Eigen**
 PCL    >= 1.8,   Follow [PCL Installation](http://www.pointclouds.org/downloads/linux.html).
@@ -77,7 +93,7 @@ Eigen  >= 3.3.4, Follow [Eigen Installation](http://eigen.tuxfamily.org/index.ph
 Follow [livox_ros_driver Installation](https://github.com/Livox-SDK/livox_ros_driver).
 
 *Remarks:*
-- Since the FAST-LIO must support Livox serials LiDAR firstly, so the **livox_ros_driver** must be installed and **sourced** before run any FAST-LIO luanch file.
+- The temporary ROS 1 regression node requires **livox_ros_driver** and its `CustomMsg`; the pure C++17 preprocessing-core build does not.
 - How to source? The easiest way is add the line ``` source $Livox_ros_driver_dir$/devel/setup.bash ``` to the end of file ``` ~/.bashrc ```, where ``` $Livox_ros_driver_dir$ ``` is the directory of the livox ros driver workspace (should be the ``` ws_livox ``` directory if you completely followed the livox official document).
 
 
@@ -130,98 +146,68 @@ execute the following command to download the image and create the container.
 
 *Script explanation:*
 - The docker run command provided below creates a container with a tag, using an image from Docker Hub. The download duration for this image can differ depending on the user's network speed.
-- This command also establishes a new workspace called ``` docker_ws ```, which serves as a shared folder between the Docker container and the host machine. This means that if users wish to run the rosbag example, they need to download the rosbag file and place it in the ``` docker_ws ``` directory on their host machine.
+- This command also establishes a new workspace called ``` docker_ws ```, which serves as a shared folder between the Docker container and the host machine. This branch does not bundle a verified real Mid-360 rosbag; place any user-provided input data in the shared workspace.
 - Subsequently, a folder with the same name inside the Docker container will receive this file. Users can then easily play the file within Docker.
 - In this example, we've shared the network of the host machine with the Docker container. Consequently, if users execute the ``` rostopic list ``` command, they will observe identical output whether they run it on the host machine or inside the Docker container."
-### 2.2 Build from source
-Clone the repository and catkin_make:
+### 2.2 Pure C++17 preprocessing core
+
+The preprocessing core can be configured, built and tested without ROS or Livox:
+
+```bash
+cmake -S . -B build/core \
+  -DFAST_LIO_BUILD_ROS1=OFF \
+  -DBUILD_TESTING=ON
+cmake --build build/core --target mid360_preprocessor_test
+cmake -E chdir build/core ctest --output-on-failure
+```
+
+### 2.3 Temporary ROS 1 regression build
+
+Clone the repository and build the current ROS 1 regression node with catkin:
 
 ```
     cd ~/$A_ROS_DIR$/src
-    git clone https://github.com/hku-mars/FAST_LIO.git
+    git clone <THIS_REPOSITORY_URL> FAST_LIO
     cd FAST_LIO
     git submodule update --init
     cd ../..
     catkin_make
     source devel/setup.bash
 ```
-- Remember to source the livox_ros_driver before build (follow 1.3 **livox_ros_driver**)
+- Remember to source `livox_ros_driver` before configuring or building the ROS 1 target.
+- This ROS 1 node is a regression entry for the current refactor; it is not the final middleware boundary.
 - If you want to use a custom build of PCL, add the following line to ~/.bashrc
 ```export PCL_ROOT={CUSTOM_PCL_PATH}```
-## 3. Directly run
-Noted:
+## 3. Run the Mid-360 ROS 1 regression entry
 
-A. Please make sure the IMU and LiDAR are **Synchronized**, that's important.
+The current node accepts only `livox_ros_driver/CustomMsg`. Configure the
+Mid-360 LiDAR/IMU topics, extrinsics and synchronization settings in
+`config/mid360.yaml`, then start a Livox driver that publishes `CustomMsg`.
+Make sure the IMU and LiDAR are synchronized; enable the existing software
+time synchronization only when external synchronization is unavailable.
 
-B. The warning message "Failed to find match for field 'time'." means the timestamps of each LiDAR points are missed in the rosbag file. That is important for the forward propagation and backwark propagation.
+If the extrinsics are known, keep `mapping/extrinsic_est_en` disabled and set
+`mapping/extrinsic_T` and `mapping/extrinsic_R` to the LiDAR pose in the IMU
+body frame.
 
-C. We recommend to set the **extrinsic_est_en** to false if the extrinsic is give. As for the extrinsic initiallization, please refer to our recent work: [**Robust Real-time LiDAR-inertial Initialization**](https://github.com/hku-mars/LiDAR_IMU_Init).
-
-### 3.1 For Avia
-Connect to your PC to Livox Avia LiDAR by following  [Livox-ros-driver installation](https://github.com/Livox-SDK/livox_ros_driver), then
-```
-    cd ~/$FAST_LIO_ROS_DIR$
-    source devel/setup.bash
-    roslaunch fast_lio mapping_avia.launch
-    roslaunch livox_ros_driver livox_lidar_msg.launch
-```
-- For livox serials, FAST-LIO only support the data collected by the ``` livox_lidar_msg.launch ``` since only its ``` livox_ros_driver/CustomMsg ``` data structure produces the timestamp of each LiDAR point which is very important for the motion undistortion. ``` livox_lidar.launch ``` can not produce it right now.
-- If you want to change the frame rate, please modify the **publish_freq** parameter in the [livox_lidar_msg.launch](https://github.com/Livox-SDK/livox_ros_driver/blob/master/livox_ros_driver/launch/livox_lidar_msg.launch) of [Livox-ros-driver](https://github.com/Livox-SDK/livox_ros_driver) before make the livox_ros_driver pakage.
-
-### 3.2 For Livox serials with external IMU
-
-mapping_avia.launch theratically supports mid-70, mid-40 or other livox serial LiDAR, but need to setup some parameters befor run:
-
-Edit ``` config/avia.yaml ``` to set the below parameters:
-
-1. LiDAR point cloud topic name: ``` lid_topic ```
-2. IMU topic name: ``` imu_topic ```
-3. Translational extrinsic: ``` extrinsic_T ```
-4. Rotational extrinsic: ``` extrinsic_R ``` (only support rotation matrix)
-- The extrinsic parameters in FAST-LIO is defined as the LiDAR's pose (position and rotation matrix) in IMU body frame (i.e. the IMU is the base frame). They can be found in the official manual.
-- FAST-LIO produces a very simple software time sync for livox LiDAR, set parameter ```time_sync_en``` to ture to turn on. But turn on **ONLY IF external time synchronization is really not possible**, since the software time sync cannot make sure accuracy.
-
-### 3.3 For Velodyne or Ouster (Velodyne as an example)
-
-Step A: Setup before run
-
-Edit ``` config/velodyne.yaml ``` to set the below parameters:
-
-1. LiDAR point cloud topic name: ``` lid_topic ```
-2. IMU topic name: ``` imu_topic ``` (both internal and external, 6-aixes or 9-axies are fine)
-3. Set the parameter ```timestamp_unit``` based on the unit of **time** (Velodyne) or **t** (Ouster) field in PoindCloud2 rostopic
-4. Line number (we tested 16, 32 and 64 line, but not tested 128 or above): ``` scan_line ```
-5. Translational extrinsic: ``` extrinsic_T ```
-6. Rotational extrinsic: ``` extrinsic_R ``` (only support rotation matrix)
-- The extrinsic parameters in FAST-LIO is defined as the LiDAR's pose (position and rotation matrix) in IMU body frame (i.e. the IMU is the base frame).
-
-Step B: Run below
-```
-    cd ~/$FAST_LIO_ROS_DIR$
-    source devel/setup.bash
-    roslaunch fast_lio mapping_velodyne.launch
+```bash
+cd ~/$FAST_LIO_ROS_DIR$
+source devel/setup.bash
+roslaunch fast_lio mapping_mid360.launch
 ```
 
-Step C: Run LiDAR's ros driver or play rosbag.
+Run without RViz when only the node is required:
 
-### 3.4 For MARSIM Simulator
-
-Install MARSIM: https://github.com/hku-mars/MARSIM and run MARSIM as below
-
-```
-cd ~/$MARSIM_ROS_DIR$
-roslaunch test_interface single_drone_avia.launch
+```bash
+roslaunch fast_lio mapping_mid360.launch rviz:=false
 ```
 
-Then Run FAST-LIO:
+### 3.1 PCD file save
 
-```
-roslaunch fast_lio mapping_marsim.launch
-```
-
-### 3.5 PCD file save
-
-Set ``` pcd_save_enable ``` in launchfile to ``` 1 ```. All the scans (in global frame) will be accumulated and saved to the file ``` FAST_LIO/PCD/scans.pcd ``` after the FAST-LIO is terminated. ```pcl_viewer scans.pcd``` can visualize the point clouds.
+Set `pcd_save/pcd_save_en` in `config/mid360.yaml` to `true`. All scans in the
+global frame are accumulated and written under `FAST_LIO/PCD/` when the node
+terminates. Long runs can consume substantial memory when the interval is
+`-1`.
 
 *Tips for pcl_viewer:*
 - change what to visualize/color by pressing keyboard 1,2,3,4,5 when pcl_viewer is running. 
@@ -233,35 +219,20 @@ Set ``` pcd_save_enable ``` in launchfile to ``` 1 ```. All the scans (in global
     5 is intensity
 ```
 
-## 4. Rosbag Example
-### 4.1 Livox Avia Rosbag
-<div align="left">
-<img src="doc/results/HKU_LG_Indoor.png" width=47% />
-<img src="doc/results/HKU_MB_002.png" width = 51% >
+## 4. Validation data
 
-Files: Can be downloaded from [google drive](https://drive.google.com/drive/folders/1CGYEJ9-wWjr8INyan6q1BZz_5VtGB-fP?usp=sharing)
+This branch does not bundle a verified real Mid-360 rosbag. Phase-1 regression
+coverage uses the fixed CSV fixtures under
+`test/data/mid360_preprocessor/`, plus ROS 1 adapter tests and a no-input
+startup/shutdown test. These checks do not establish real-world localization
+accuracy.
 
-Run:
-```
-roslaunch fast_lio mapping_avia.launch
-rosbag play YOUR_DOWNLOADED.bag
+## 5. Upstream historical UAV demonstration
 
-```
-
-### 4.2 Velodyne HDL-32E Rosbag
-
-**NCLT Dataset**: Original bin file can be found [here](http://robots.engin.umich.edu/nclt/).
-
-We produce [Rosbag Files](https://drive.google.com/drive/folders/1blQJuAB4S80NwZmpM6oALyHWvBljPSOE?usp=sharing) and [a python script](https://drive.google.com/file/d/1QC9IRBv2_-cgo_AEvL62E1ml1IL9ht6J/view?usp=sharing) to generate Rosbag files: ```python3 sensordata_to_rosbag_fastlio.py bin_file_dir bag_name.bag```
-    
-Run:
-```
-roslaunch fast_lio mapping_velodyne.launch
-rosbag play YOUR_DOWNLOADED.bag
-```
-
-## 5.Implementation on UAV
-In order to validate the robustness and computational efficiency of FAST-LIO in actual mobile robots, we build a small-scale quadrotor which can carry a Livox Avia LiDAR with 70 degree FoV and a DJI Manifold 2-C onboard computer with a 1.8 GHz Intel i7-8550U CPU and 8 G RAM, as shown in below.
+The following upstream demonstration used a Livox Avia. It is retained as
+project history and does not indicate that this refactored branch accepts Avia
+input. The small-scale quadrotor used a DJI Manifold 2-C onboard computer with
+an Intel i7-8550U CPU and 8 GB RAM.
 
 The main structure of this UAV is 3d printed (Aluminum or PLA), the .stl file will be open-sourced in the future.
 

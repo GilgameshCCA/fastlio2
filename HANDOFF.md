@@ -2,32 +2,32 @@
 
 ## 当前阶段
 
-一期重构任务 0.1 至 1.3 已完成。旧版 Mid-360 参考实现已稳定化，任务 1.3 的初始化审计文档门禁已完成；下一步进入任务 1.4 和 1.5 生成金标准。
+一期重构任务 0.1 至 7.4 已全部完成并归档。实现检查点为
+`ae3e6508d3c8486ef6c10b2fbdad880e8d7f91ac`；完整一期交付由归档任务文档和提交信息为
+`milestone(phase1): complete Mid-360 preprocessing refactor` 的最终 Git 里程碑共同标识。
 
 ## 最近交付
 
-- 规划基线已由 commit `42d771edc284a36248bfed630349d2c91857ad55` 固定。
-- 补齐 GCC、CMake/CTest、Eigen、PCL、ROS 1、Livox、Valgrind 等一期工具链，并初始化 `ikd-Tree` 子模块。
-- 建立两个 Mid-360 输入 fixture 和临时旧版基线程序。
-- 按确认值固定 `disA = 0.01`、`disB = 0.1`，消除全盲区、末点扩展和盲区邻点路径中的已知未定义行为。
-- 完成逐字段、逐局部变量初始化审计，并保存 ASan/UBSan 与 Memcheck 的分层验收结论。
+- 提取不依赖 ROS、catkin 或 Livox 消息类型的 C++17 Mid-360 预处理核心，并以固定 fixture 验证默认与特征路径。
+- 增加临时 ROS 1 `CustomMsg` 薄适配；生产节点只保留 Mid-360 输入，旧预处理器和非 Mid-360 资源已删除。
+- 完成最终技术验收、范围审查和实现检查点提交。
+- 同步交接、阶段日志、功能索引、项目结构和 README；README 已删除失效的非 Mid-360 使用命令。
+- 将一期任务文档移动到 `重构执行文档/归档/`，删除原位置副本并修复仓库内全部引用。
+- 完成归档后总审计并建立最终一期 Git 里程碑。
 
 ## 验证结果
 
-- 原 ROS 1 `fastlio_mapping` 及稳定化后的节点均构建成功。
-- ASan/UBSan 临时目标处理两个 fixture 和三类缺陷定向用例均无报告。
-- 定向跟踪命中：全盲区返回 1 次、扫描线末点扩展 1 次、盲区邻点跳过 2 次；正常特征 fixture 调用 `give_feature()` 和 `plane_judge()` 各 4 次。
-- Valgrind Memcheck 对两个 fixture 和三类缺陷用例均报告 0 个错误、0 字节确定/间接/可能泄漏；ROS/log4cxx/OpenMP 初始化保留 208 字节 still-reachable。
-- 默认路径输出 3 点，特征路径输出 12 点；Memcheck 构建与 ASan/UBSan 构建输出逐字节一致。
-- `git diff --check` 通过。
+- fixture SHA-256 与基线提交一致；普通核心测试和金标准全部通过。
+- ASan、UBSan、LSan 无报告；三类缺陷用例与连续 10000 帧容量测试通过。
+- `fastlio_mapping` 和 ROS 1 适配测试构建成功，适配 CTest 通过。
+- `roslaunch fast_lio mapping_mid360.launch rviz:=false` 启动后稳定存活 5 秒，收到 SIGINT 后 1 秒内以状态 0 退出，无 ERROR/FATAL。
+- 最终 diff、依赖闭包和范围审查通过；IKFoM、ikd-Tree、EKF、匹配、建图与发布算法没有修改。
 
 ## 当前风险
 
-- 仓库 CMake 仍强制 C++14，与 Ubuntu 22.04 的 log4cxx 头文件不兼容；当前基线构建使用临时编译器包装器强制 C++17，任务 2.1 将正式修复。
-- 临时旧版程序、跟踪代码和 CMake 开关必须在任务 1.6 建立基线检查点后立即删除。
-- 任务 1.3 未运行 LeakSanitizer；Memcheck 已覆盖当前 fixture 和定向用例，最终任务 6.2 仍需执行要求的 LSan 验收。
-- 尚无真实 Mid-360 数据，只能声明模块级与构建级验证，不能声明真实场景定位精度或端到端等价。
+- 尚无真实 Mid-360 数据；当前结论只覆盖模块、构建和无输入启停，不覆盖真实场景定位精度或端到端算法等价。
+- ROS 1 仅是临时回归入口；ROS 2、完整核心库、IMU/同步解耦及后台处理不属于一期交付。
 
 ## 下一步
 
-依次完成任务 1.4 默认路径金标准、1.5 特征路径金标准和 1.6 fixture 哈希与 Git 基线检查点，然后删除临时旧版程序并进入 C++17 核心构建骨架。
+一期没有遗留任务。进入二期前先建立新的阶段任务文档并确认范围；不得把一期明确排除的 ROS 2、完整核心库或 IMU/同步解耦写成既有能力。
