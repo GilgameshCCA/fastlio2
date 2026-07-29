@@ -1,17 +1,30 @@
-# FAST-LIO — Mid-360 一期重构分支
+# FAST-LIO — Mid-360 重构分支
 
 当前生产输入只支持 Livox Mid-360 的
 `livox_ros_driver/CustomMsg`。一期已经提取不依赖 ROS、catkin 或 Livox
 消息类型的 C++17 预处理核心，并保留 ROS 1 节点作为临时回归入口；
-ROS 2、完整 FAST-LIO2 核心库和 IMU/同步解耦尚未实现。
+二期已建立 ROS-independent 输入前端、扫描/IMU 分组、容量、完整前端
+epoch 和当前四线配置的长期容量证据，并建立 ROS-free IMU 初始化、三态
+结果、传播/去畸变数值、故障原子性及长期容量契约。生产 ROS 1 节点已经
+接入新 IMU 适配、前端协调和处理器；旧同步、过渡测量组和旧 IMU 实现已
+删除，最终 ROS 1 接口 guard 及消息到真实前端/处理器/epoch 协调的
+确定性组合路径已接入固定回归套件。ROS 2 和完整 FAST-LIO2 核心库尚未
+实现。
 
 一期最后代码提交为
 `3ad1f98027316fd3a5b05f2bff11351b799d404e`，完整一期交付由 annotated tag
 `phase1-final` 唯一标识；首次归档提交 `0b54e9061e1f7672e6bacab52547b99bbb64e5d9`
-只作为历史检查点保留。当前没有真实 Mid-360 数据，因此验收结论只覆盖模块、
-构建、适配、安装和无输入启停，不代表真实场景定位精度或完整端到端等价。详细状态见
+只作为历史检查点保留。二期已验收实现与测试由 commit
+`72ceb58dcac418a05b5a54cb1a03d4bb006f5e77` 定位；阶段文档已经归档，
+完整二期交付由主题为
+`milestone(phase2): complete input and IMU frontend refactor` 的当前
+里程碑 commit 唯一定位。当前没有真实 Mid-360 数据，因此验收结论只覆盖
+模块、构建、适配、安装和无输入启停，不代表真实场景定位精度或完整端到端
+等价。详细状态见
 [一期重构任务](重构文档/重构执行文档/归档/一期重构任务.md)，简要说明见
-[一期完成内容总结](重构文档/重构执行文档/重构已完成内容总结.md)。
+[一期完成内容总结](重构文档/重构执行文档/重构已完成内容总结.md)；二期
+状态和证据见
+[已归档二期重构任务](重构文档/重构执行文档/归档/二期重构任务.md)。
 
 ## Related Works and Extended Application
 
@@ -86,7 +99,7 @@ Ubuntu 16.04 is usable only with a toolchain meeting those minimum versions;
 its distribution defaults are not sufficient.
 
 ROS >= Melodic is required only for the temporary ROS 1 regression node, not
-for the pure preprocessing-core build.
+for the pure input-core build.
 [ROS Installation](http://wiki.ros.org/ROS/Installation)
 
 ### 1.2. **PCL && Eigen**
@@ -98,7 +111,7 @@ Eigen  >= 3.3.4, Follow [Eigen Installation](http://eigen.tuxfamily.org/index.ph
 Follow [livox_ros_driver Installation](https://github.com/Livox-SDK/livox_ros_driver).
 
 *Remarks:*
-- The temporary ROS 1 regression node requires **livox_ros_driver** and its `CustomMsg`; the pure C++17 preprocessing-core build does not.
+- The temporary ROS 1 regression node requires **livox_ros_driver** and its `CustomMsg`; the pure C++17 input-core build does not.
 - How to source? The easiest way is add the line ``` source $Livox_ros_driver_dir$/devel/setup.bash ``` to the end of file ``` ~/.bashrc ```, where ``` $Livox_ros_driver_dir$ ``` is the directory of the livox ros driver workspace (should be the ``` ws_livox ``` directory if you completely followed the livox official document).
 
 
@@ -154,20 +167,48 @@ execute the following command to download the image and create the container.
 - This command also establishes a new workspace called ``` docker_ws ```, which serves as a shared folder between the Docker container and the host machine. This branch does not bundle a verified real Mid-360 rosbag; place any user-provided input data in the shared workspace.
 - Subsequently, a folder with the same name inside the Docker container will receive this file. Users can then easily play the file within Docker.
 - In this example, we've shared the network of the host machine with the Docker container. Consequently, if users execute the ``` rostopic list ``` command, they will observe identical output whether they run it on the host machine or inside the Docker container."
-### 2.2 Pure C++17 preprocessing core
+### 2.2 Pure C++17 input-core build
 
-The preprocessing core can be configured, built and tested without ROS or Livox:
+The preprocessing, frontend, and internal IMU build-contract targets can be
+configured, built and tested without ROS or Livox:
 
 ```bash
 cmake -S . -B build/core \
   -DFAST_LIO_BUILD_ROS1=OFF \
   -DBUILD_TESTING=ON \
   -DCMAKE_BUILD_TYPE=Release
-cmake --build build/core --target mid360_preprocessor_test
+cmake --build build/core --target \
+  mid360_preprocessor_test sensor_frontend_test imu_processor_test
 cmake -E chdir build/core ctest --output-on-failure
 ```
 
-To install the standalone preprocessing core:
+The frontend policy defaults are C++ `SensorFrontendConfig` fields and do not
+add ROS parameters:
+
+| C++ setting | Meaning | Default | Accepted boundary |
+| --- | --- | ---: | --- |
+| `max_lidar_frames_including_pending` | LiDAR frames, queued plus pending | 20 | inclusive |
+| `max_points_per_frame` | Source points in one LiDAR frame | 80000 | inclusive |
+| `max_points_including_pending` | Source points, queued plus pending | 400000 | inclusive |
+| `max_imu_samples` | Queued IMU samples | 1000 | inclusive |
+
+Only the LiDAR frame and total-point limits count pending storage.
+Self-synchronization defaults to disabled and the fixed LiDAR-to-IMU offset
+defaults to `0.0 s`. The maximum adjacent raw IMU interval is the
+non-configurable core policy `0.020001 s`; intervals equal to that value are
+valid. The four capacity limits and the IMU interval are conservative core
+input policies based on published device rates, not measured high-water marks
+or device/message hard limits.
+
+An intrinsically oversized LiDAR frame is rejected. Otherwise, a legal frame
+that would exceed the combined LiDAR limits evicts the minimum complete oldest
+queued-frame prefix; pending is never evicted. If the frame still cannot fit,
+it is rejected atomically. IMU storage may reach the configured maximum; the
+next continuous legal sample starts a new frontend epoch and becomes its first
+sample. Rejections increment cumulative counters, while an epoch transition
+preserves configuration and all cumulative counters.
+
+To install the standalone input-core targets:
 
 ```bash
 cmake -S . -B build/core \
@@ -179,9 +220,108 @@ cmake --build build/core --target install
 ```
 
 Consumers can then use `find_package(fast_lio CONFIG REQUIRED)` and link
-`fast_lio::core_preprocess`. This package exports only the Mid-360
-preprocessing core; it does not export the ROS node or a complete FAST-LIO2
+`fast_lio::core_preprocess` or `fast_lio::core_frontend`. The current
+`core_frontend` implements raw LiDAR/IMU intake, finite-value validation,
+one-time deferred LiDAR preprocessing, fixed and automatic time correction,
+the three scan-end branches, exclusive measurement grouping, the four capacity
+limits, raw-time rollback/gap detection, D2-2 IMU trimming, and input-driven
+frontend epochs. A ready attempt moves one LiDAR cloud and the ordered
+corrected-IMU prefix whose timestamps are less than or equal to the scan end;
+not-ready attempts retain pending/early input, and the first future IMU remains
+queued. With self-synchronization disabled, the preserved diagnostic is
+reported only when an earlier queued/pending LiDAR and queued IMU exist and
+the current raw LiDAR/latest-corrected-IMU difference is strictly greater than
+`10 s`. One preprocessing duration is measured per promoted frame and is
+returned only with that frame's ready group.
+
+Within one LiDAR push, priority is intrinsic rejection, raw rollback,
+self-synchronization establishment, then old-epoch dynamic capacity. Within one
+IMU push, priority is non-finite rejection, raw rollback, raw gap, then
+capacity. Frontend epochs do not reset the IMU processor, EKF, or map. Task 3.4
+has verified the actual four-line configuration by warming each feature scan
+line with 80000 points, reaching 400000 queued-plus-pending points, 20 frames,
+one pending frame and a 1000-value IMU group, then running 10000 ordinary
+frames. Every observed reusable preprocessing capacity stayed equal to its
+warm snapshot, while frontend logical high-water marks stopped increasing and
+each ready group left no retained input.
+
+The private frontend observer and its testable library exist only when tests
+are enabled; they expose value snapshots only and neither is installed or
+exported. This evidence is limited to the tested four-line configuration and
+frontend-owned reusable scratch. It does not cover other `scan_lines`
+configurations, caller-owned or transferred containers, downstream maps/PCD,
+process RSS, or total allocation counts, and it is not a complete FAST-LIO2
 algorithm API.
+
+Tasks 4.1 through 4.4 build and validate the internal `fast_lio_core_imu` archive from
+separate initialization and propagation translation units. Its ROS-free `ImuProcessor`
+starts with the confirmed deterministic means, covariances, empty pose cache,
+identity rotation, zero translation, and explicitly absent previous-IMU and
+previous-end anchors. Initialization computes and validates a complete
+candidate before committing processor and EKF state. The tenth effective IMU
+raises the initialization count above ten but its group still returns
+`initializing`, with a one-shot initialization-completed flag; only a later
+group may return `propagated_to_end`. Fault and initializing results carry no
+processed end time, and the processor exposes no runtime reset or recovery API.
+
+Grouped integration reads corrected IMU timestamps, and its point-cloud and
+pose values no longer depend on generated ROS message types. Adjacent-sample
+averaging, the four process-noise blocks, segment and exact frame-end
+prediction, stable point ordering, and backward compensation now run in a
+validated candidate. A single current IMU may pair with the retained sample,
+zero-duration intervals are valid, and an empty cloud still propagates. The
+processor commits EKF state, output, and both anchors only after the complete
+candidate succeeds; invalid intervals and late numerical faults return
+`fault` without a processed end time or partial caller mutation.
+
+The processor capacity test warms the maximum accepted frontend transfer:
+1000 IMU samples, all integrated, produce 1001 retained poses and an
+80000-point output scratch. It then processes 10000 ordinary groups while the
+pose and point-buffer capacities remain exactly equal to the warm snapshot and
+their logical high-water marks do not increase. This claim covers only those
+processor-owned buffers on the specified path; it does not cover caller-owned
+or moved output containers, RSS, or total allocation counts.
+
+The production ROS 1 node now maps its existing parameters into the core
+frontend configuration and uses the new IMU adapter, frontend coordinator and
+`ImuProcessor`. This mapping does not add ROS parameters: the four inclusive
+limits remain 20 queued-plus-pending LiDAR frames, 80000 source points per
+frame, 400000 queued-plus-pending source points and 1000 queued IMU samples.
+After each `spinOnce()`, pending frontend events are reduced before another
+measurement is fetched. The first ready group only establishes the first LiDAR
+reference time and is skipped; processing starts with the second group.
+Successful propagation must report an end time exactly equal to the current
+LiDAR end before any downstream early return. Runtime epoch discontinuities,
+input rejection or eviction, processor faults and invalid completion times
+latch a restart-required state; no production reset/recovery path is exposed.
+The old input queues, synchronization function, locks and old IMU processor
+are no longer present. The node maps the narrow frontend/processor results back
+to the preserved unsynchronized-clock, self-sync and initialization logs, and
+when the existing downstream timing row is emitted, writes that row's current
+ready-group preprocessing duration at the same index.
+
+The existing `ros1_frontend_pipeline_test` xUnit constructs ROS timestamps
+from integer seconds/nanoseconds and sends synthetic Livox/IMU messages through
+both production adapters, the real frontend, a fixed test-owned IKFoM/
+`ImuProcessor`, and the production coordinator. It covers the first-group
+skip, ten initialization results without propagation timestamps, successful
+empty-cloud propagation before a simulated downstream early return, D2
+capacity/epoch events, same-spin `X > F`, startup self-sync, runtime fault
+latching, invalid completion proof, and a real processor fault after a group
+has moved. Compile-time checks keep reset/resume/recovery APIs and recovery
+anchors absent. This test never enters matching, map maintenance, or publish
+algorithms and does not establish end-to-end localization equivalence.
+
+`Pose6D.msg` remains part of the ROS 1 interface. The initialization, complete
+state and capacity snapshot helpers are build-tree-only, return values rather
+than mutable storage, and are not installed; the narrow missing-anchor injector
+is also test-only. Five IKFoM header helpers are now `inline` so the internal
+archive and multiple test translation units link without ODR violations.
+
+The standalone no-ROS install does not install or export
+`fast_lio_core_imu`, its internal headers, the ROS node, the IMU adapter,
+frontend coordinator, or IKFoM internals. Its consumers still receive only
+`fast_lio::core_preprocess` and `fast_lio::core_frontend`.
 
 ### 2.3 Temporary ROS 1 regression build
 
@@ -208,10 +348,20 @@ catkin_make run_tests
 catkin_test_results --all build/test_results
 ```
 
-The current suite reports four test cases. With
-`CATKIN_ENABLE_TESTING=OFF`, no test target is built. `catkin_make install`
-installs the node, core archive, public core headers, config, launch and RViz
-resources.
+The current suite reports eight test cases. With
+`CATKIN_ENABLE_TESTING=OFF`, no project test executable or xUnit entry is
+generated. `catkin_make install` installs the node, two core archives, public
+core headers, config, launch and RViz resources. The deterministic combination
+cases remain inside the existing `ros1_frontend_pipeline_test`, while
+`runtime_paths_test` first runs the zero-argument runtime-path binary and then
+the final ROS 1 interface guard in the same catkin devel environment; neither
+adds a ninth result. The guard keeps the canonical manifest and SHA inventory
+byte-frozen while checking 32 parameters, 8 topics, protected resources/logs/
+files/TF/message behavior and the exact install/export plan. It covers explicit
+and template-deduced ROS graph calls, `/path` startup metadata/history,
+Odometry defaults, both protected point-cloud conversions and both binary PCD
+writers. It is deliberately strict source/build checking, not a compiler AST
+or runtime-equivalence test.
 
 ## 3. Run the Mid-360 ROS 1 regression entry
 
@@ -244,6 +394,13 @@ global frame are accumulated and written under `<output-root>/PCD/` when the
 node terminates. Set `common/output_directory` to choose the output root. An
 empty value uses `$ROS_HOME/fast_lio`; if `ROS_HOME` is unset, it uses
 `<cwd>/fast_lio`. Runtime logs use the sibling `<output-root>/Log/` directory.
+The confirmed D2-9 difference removes the old empty `imu.txt`: neither the
+core nor the ROS 1 boundary creates that file. This is the only approved final
+application-interface difference; the final task 5.2 guard checks the remaining
+parameter, topic, published-data, TF, selected log-trigger, runtime-file,
+message and install surfaces, including each PCD name/path, trigger and binary
+writer. This is an interface and build guard, not evidence of runtime numerical
+or end-to-end equivalence.
 Long runs can consume substantial memory when the interval is `-1`.
 
 *Tips for pcl_viewer:*

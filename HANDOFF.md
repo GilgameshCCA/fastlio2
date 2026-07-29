@@ -2,80 +2,126 @@
 
 ## 当前阶段
 
-一期完整交付由 annotated tag `phase1-final` 标识。二期采用“输入与 IMU
-前端核心化”，任务 0.1 至 1.4 已完成，参考基线的最终完整 diff 复审已
-闭环。D2-1 至 D2-9 已全部确认；旧同步、IMU 行为、ROS 1 接口和正常等价
-数值参考均已冻结，生产架构迁移尚未开始。下一项是任务 1.5 基线 commit
-及提交后的临时生成工具清理。
+一期交付由 annotated tag `phase1-final` 标识。二期采用“输入与 IMU 前端
+核心化”，实现、验证、文档、归档和最终阶段审查均已完成；正常旧实现参考由 commit
+`abf3b033657396355f5867a4a0f7e546f84fbc9b` 唯一定位。纯核心输入、
+前端 epoch/容量，以及 ROS-free IMU 初始化、预测、去畸变、故障原子性和
+长期容量边界均已锁定；生产 ROS 1 节点已只使用新前端和 IMU 处理器，
+最终 ROS 1 接口 guard 和确定性前端组合路径已接入固定 8 项 xUnit；
+V1 至 V6 统一验证矩阵、完整生产/构建/测试 diff 审查和最终阶段审查均已
+通过。实现检查点为 `72ceb58dcac418a05b5a54cb1a03d4bb006f5e77`；
+二期任务文档已唯一归档。最终交付由主题为
+`milestone(phase2): complete input and IMU frontend refactor` 的当前
+里程碑 commit 唯一定位。
 
 ## 最近交付
 
-- `test/data/sensor_frontend/case_manifest.json` 固定 2 个
-  `legacy_equivalence` 和 18 个 `d2_contract_only` case。两组正常旧实现
-  输入分别覆盖静止初始化，以及非零运动、非单位外参、点顺序和完整 PCL
-  元数据/normal 保留；D2-only case 精确覆盖 D2-1 至 D2-9。
-- 每个 legacy case 生成 7 份固定 schema CSV；输入为每帧显式记录真实
-  预处理后应保留的有序 raw point index。C++ runner 对真实预处理得到的
-  group、queue 和 pending 点云逐点核对，Python 验证器从事件流独立推导
-  ready、分组 IMU、剩余队列和 pending，并精确核对点云默认/覆盖元数据。
-  CSV 还记录 ready-only 组 epoch、完整 IKFoM `x/P` 和前端状态。
-  `SHA256SUMS` 恰好保护 manifest、接口 manifest、2 个输入、14 个 legacy
-  expected 和 1 个 D2 expected，共 19 项。
-- 生成器以源码、mode 和完整稳定化 patch SHA guard 限制旧 oracle，连续
-  运行 3 次逐字节比较，并严格隔离 legacy 与 D2-only。输出验证器会拒绝
-  缩点、替换已保留点、默认/空输出元数据联动伪造、额外 cloud key、分组
-  IMU 与剩余队列重叠、pending/选择状态抹除，以及初态、连续性或 epoch
-  破坏。
-- 字符化 harness 与参考 runtime 已拆为独立公开测试模块；唯一私有 bridge
-  翻译单元负责旧 `laserMapping.cpp`、`Measures`、`ImuProcess` 和 IKFoM，
-  不暴露可变全局，也不进入生产接口或安装面。
+- 任务 7.4 已审查从固定 `phase2_start_head` 起算的最终净 patch、无遗漏的
+  工作树状态、3 个正序 commit 完整 patch 和任务 1.5 baseline 完整 patch；
+  patch 正文均与 Git 对象一致，最终净 patch 在固定起点 detached worktree
+  通过应用检查。修复归档后一期相对链接和最终态文档表述后，复审为
+  0 blocking、0 major、0 minor。
+- 任务 7.5 在最终里程碑 commit 中原子完成 7.4/7.5 两处状态；该 commit
+  不包含用户 `AGENTS.md`，且未推送、未建 PR、未发布或部署。
+- 任务 7.3 已将二期任务文档唯一移动到
+  `重构文档/重构执行文档/归档/二期重构任务.md`，并修复 README、
+  功能索引、项目结构和其他文档中的旧路径及相对链接；执行文档根目录不再
+  保留重复副本。
+- 任务 7.1 复跑核心 `3/3` 和 ROS/catkin xUnit `8/8` 后，创建
+  `refactor(phase2): extract input and IMU frontend core`，commit 为
+  `72ceb58dcac418a05b5a54cb1a03d4bb006f5e77`。该实现检查点只包含
+  102 个已审查生产、构建和测试路径，不包含集中式文档或用户
+  `AGENTS.md`，也不代表阶段已归档。
+- 任务 6.2 从任务 1.5 基线逐项展开 40 个已跟踪生产/构建/测试/删除路径
+  和 62 个未跟踪交付文件，并结合 V1 至 V6 结果完成复审。发现并修复
+  `ImuProcessorInitializationTestAccess` 缺少测试构建宏门禁的问题；
+  对应 ROS 组合测试目标显式启用该测试宏，生产侧包含探针按预期拒绝。
+- 任务 6.1 在全新目录完成 V1 至 V6：detached 参考基线三次生成、当前
+  纯核心 Release/Debug、安装 consumer、ROS 1、内存工具、一期最终 tag
+  回归及受保护源码/范围搜索均已复验。
+- 仓库外 consumer 经安装 package target 调用 `SensorFrontend` 四个运行
+  方法并退出 0；无输入 ROS 节点持续运行 5 秒无 ERROR/FATAL，SIGINT 后
+  203 ms 正常退出。
+- 任务 5.4 已逐项审查 `laserMapping.cpp`、共享头、IKFoM 接缝、构建配置
+  和全部新增生产模块。地图、点面匹配、发布坐标变换、IKFoM 状态/雅可比/
+  噪声公式及其阈值没有语义差异；生产 diff 均可追溯到二期已确认任务。
+- 共享核心 depfile、archive 符号和源码范围没有 ROS、Livox、运行路径、
+  `Pose6D`、`common_lib.h` 或直接 Boost filesystem/system 污染。安装面
+  仍只有两个公开 archive、四个公开头和四个 CMake package 文件。
+- `ros1_frontend_pipeline_test` 现直接使用生产参数映射和 Livox/IMU 两层
+  适配器，驱动真实 `SensorFrontend`、固定初态 IKFoM/`ImuProcessor`
+  及生产 epoch 协调函数；测试支持与场景断言分文件，未增加第 9 个 xUnit。
+- 组合路径验证首组跳过、十个无传播时间的初始化结果、空点云成功传播早于
+  模拟下游提前分支、非法完成证明、启动期自同步 F、同轮 `X > F`、运行期
+  拒绝/淘汰/容量/回退/间隔/自同步 X，以及组移出后的真实处理器 fault。
+- 生产路径仍只有新前端、协调器和 `ImuProcessor`；旧输入/同步/IMU 实现
+  已删除，受保护时间差警告、初始化日志和 timing CSV 数据链保持不变。
+- 最终接口 guard 保持 canonical manifest 与 SHA 清单字节不变，显式处理
+  D2-4、D2-9 和任务 2.2 安装面，并精确锁定 `/path` 全局 header/历史、
+  Odometry 默认字段、两路点云转换/类型以及两种 binary PCD 写入；它已
+  聚合进既有 `runtime_paths_test` xUnit，仍不增加第 9 个测试入口。
+- 四项 `SensorFrontendConfig` 默认容量明确保持为：队列加 pending 合计
+  `20` 帧、单帧 `80000` source points、队列加 pending 合计 `400000`
+  source points、队列 `1000` 条 IMU，均为 inclusive。这些值不新增 ROS
+  参数，也不是设备/消息硬上限；相邻 raw IMU 最大合法间隔仍是不可配置的
+  inclusive `0.020001 s`。
 
 ## 验证结果
 
-- Release 生成连续 3 次逐字节一致；canonical 比较和 19/19 SHA-256
-  通过，`SHA256SUMS` 自身摘要为
-  `452c1354b98f710ead5efa6f3e9a8b12618ffefc41b52aa619137382a884eebf`。
-  Valgrind 3.18.1 对旧 IMU 审计和两组完整 fixture 均无报告。
-- Debug runner 在
-  `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:abort_on_error=1:strict_string_checks=1`、
-  `LSAN_OPTIONS=exitcode=87:report_objects=1` 和
-  `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` 下通过 3 次生成及
-  canonical 比较，无 ASan、LSan 或 UBSan 报告。
-- ROS/catkin CTest 5/5；xUnit 恰好 5 份，汇总
-  tests=5、errors=0、failures=0、skipped=0。Release 纯核心 CTest 1/1。
-  ROS 1 接口 guard 仍为 32 个参数、8 个 topic、摘要 `536b0d4958ef`。
-- 受保护生产路径除 `src/IMU_Processing.hpp` 已锁定的 5 行稳定化外无
-  tracked/untracked 变化；源码、patch 和 mode 指纹保持一致。初审问题及
-  终审发现的输入点身份、全局 cloud key、IMU/queue/pending 独立推导问题
-  均已修复；最终对抗复审进一步闭合了 frontend 行型污染、未调用处理器时
-  伪造 EKF `X/P` 变化和 processor output 换序。最终三路完整复审均为
-  0 blocking、0 major、0 minor。
+- 最终审查覆盖 99 个净交付路径；当前交付无未跟踪文件，范围外只剩用户
+  `AGENTS.md` 的未暂存修改。3 个正序 commit patch、单独 baseline patch
+  和最终净 patch 均完成正文一致性/可应用性检查；本地 Markdown 文件与
+  二期日志锚点全部有效。
+- 任务 7.1 提交前再次通过无 ROS Release CTest `3/3` 和 ROS/catkin
+  8 tests、0 errors、0 failures、0 skipped；实现暂存区
+  `git diff --cached --check` 通过，集中式文档、README 和用户
+  `AGENTS.md` 均未进入实现 commit。
+- 任务 6.2 修复后，无 ROS Release CTest 为 `3/3`；ROS/catkin xUnit
+  为 8 tests、0 errors、0 failures、0 skipped；接口 guard 仍为 32 个
+  参数、8 个 topic、canonical 摘要 `536b0d4958ef`。完整复审为
+  0 blocking、0 major、0 minor，`git diff --check`、脚本语法、删除项
+  残留引用、测试头安装泄漏、暂存区和用户 `AGENTS.md` 指纹均通过。
+- 无 ROS Release CTest 精确 `3/3` 通过；三个核心二进制通过严格
+  ASan/LSan/UBSan，完整核心目标通过
+  `-Wall -Wextra -Wpedantic -Werror`。
+- Valgrind 3.18.1 报告 0 error，definite/indirect/possible leak 均为 0；
+  仅 `libgomp` 初始化拥有 8 字节 still-reachable 全局块。当前无 Clang，
+  MSan 为 N/A；逐字段赋值支配人工审计已完成。
+- ROS/catkin Release 全构建、7 个 C++ 测试和节点脚本直接执行均通过；
+  xUnit 精确 8 份，每份 `tests=1`，0 错误、0 失败、0 跳过。
+- `phase1-final` detached worktree 的纯核心 CTest `1/1`、ROS/catkin
+  xUnit `4/4` 均通过；worktree 保持 clean。
+- 新组合目标直接连续运行三次通过；本次修改的组合场景、测试支持和入口三个
+  翻译单元均以 `-Wall -Wextra -Wpedantic -Werror` 编译通过，其中既有
+  生产/第三方头按系统头边界处理。
+- 接口 guard 正向验证为 32 个参数、8 个 topic、canonical 摘要
+  `536b0d4958ef`；原 14 项与门禁复核新增 24 项源码接口 mutation 共
+  38/38 全部按预期被拒绝。复核发现的 `/path`、Odometry、PCD、点云
+  payload、ROS API 枚举、死定义遮蔽和旧 counter 宽松归一问题均已闭环；
+  最终自查为 0 blocking、0 major。
+- 任务 5.4 复验无 ROS Release CTest 为 `3/3`，运行路径与最终接口 guard
+  通过；`git diff --check`、未跟踪源码尾随空白、依赖与排除项搜索均通过。
+  本项完整生产 diff 终审为 0 blocking、0 major、0 minor。
+- `BUILD_TESTING=ON/OFF` 两套无 ROS 安装树逐文件一致，均恰好包含 4 个
+  公开核心头、2 个生产 archive 和 4 个 CMake package 文件；内部 IMU
+  目标、头和测试观察器均未安装或导出。
+- detached 1.5 基线的 legacy runner 三次只读验证通过，worktree 保持
+  clean；当前 fixture 与基线逐文件一致并通过 19/19 SHA-256。IMU depfile
+  和 archive 符号无 ROS、Livox、`Pose6D`、`common_lib.h` 或直接 Boost
+  filesystem/system 污染。
+- 用户维护的 `AGENTS.md` 未被暂存或改写。
 
 ## 当前风险
 
-- 尚无真实 Mid-360 数据；当前结论不覆盖真实定位精度或完整端到端等价。
-- `0.020001 s` 只由官方 50 Hz 标称周期和浮点表示裕量支持，没有真实设备
-  抖动记录；不得表述为实测阈值。
-- ROS 基线依赖临时 Livox ROS 1 overlay；当前无 Clang，MSan 不可用，
-  未初始化读取证据由 Valgrind 和逐字段赋值支配审计提供。
-- CSV 中的 epoch 是由 manifest 初态驱动的测试协调器字段；旧生产全局没有
-  epoch，不能把该列误述为旧实现原生状态。
-- 旧类的 `-1.0` 锚点哨兵，以及空 IMU、零均值、非有限输入和无有效区间
-  行为都不得迁移；新实现按 D2-6 使用显式有效性和 `fault`。
-- 当前生成器/验证器、runner、字符化与 IMU 审计、旧 harness/runtime、
-  私有 bridge 和三个 legacy wrapper 都是任务 1.5 baseline commit 前的
-  临时工具。必须先由 commit 完整保存，再连同三个临时 CMake 目标和 aggregate
-  xUnit 入口从当前工作树删除；后续 V1 只在 detached worktree 中恢复运行。
-  固定 fixture、通用 xUnit/CMake helper、5 行旧 IMU 稳定化和独立 ROS 1
-  接口 guard 保留，接口 guard 暂时脱离 xUnit，任务 5.2 再适配接回。
-- 不存在生产 C 入口；处理开始后的 epoch 中断按已确认策略进入 X，需要
-  重启或外部恢复，不能宣称自动连续恢复。
-- ROS 1 仍是临时回归入口；ROS 2、完整核心、后台处理、地图重构及完整
-  估计器 epoch 管理不属于当前已实现能力。
+- 尚无真实 Mid-360 数据；现有证据不覆盖真实定位精度或完整端到端等价。
+- 当前接口 guard 是刻意严格的源码/构建门禁，不是 C++ 编译器 AST，也不
+  证明运行期数值或端到端等价；受保护源码的格式或结构变化需同步审查门禁。
+- 对整个依赖图全局追加严格告警会被既有 vendored IKFoM 头中的多余分号和
+  未使用参数阻断；本项只对新增/修改测试翻译单元执行严格告警，不据此宣称
+  第三方头零告警。
+- ROS 基线依赖临时 Livox ROS 1 overlay；当前无 Clang，MSan 不可用。
 
 ## 下一步
 
-执行任务 1.5：重验范围与 SHA-256，创建
-`test(phase2): freeze input and IMU frontend baseline`，记录 commit，
-再按任务书精确清单删除临时程序、三个目标、aggregate xUnit 入口和 wrapper，
-同时保留固定数据与后续回归基础。
+二期没有未完成任务。当前里程碑未推送、未建 PR、未发布或部署；开始后续
+阶段前，应先创建新的阶段任务文档并重新记录工作区起点与范围外修改。
