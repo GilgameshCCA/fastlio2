@@ -7,8 +7,10 @@
 ROS-free IMU 初始化、传播、去畸变和故障原子性契约。三期又建立了内部
 同步 `MappingEngine`，由其独占 EKF、`ImuProcessor`、局部地图/ikd-Tree、
 点面匹配和逐帧 scratch；生产 ROS 1 节点现在只保留参数、调度、发布、
-TF、日志和 PCD 输出。固定回归覆盖消息输入至真实映射核心、完整 IEKF
-`x/P`、地图维护、当前协方差和接口 guard。ROS 2 和最终稳定、可安装的
+TF、日志和 PCD 输出。匿名审查整改又把 ikd-Tree 改为父仓库可复现的
+vendored 源码，恢复非阻塞统计/timing 契约，并按需生成完整输出点云。
+固定回归覆盖消息输入至真实映射核心、完整 IEKF `x/P`、地图维护、当前
+协方差、ROS 结果转换和接口 guard。ROS 2 和最终稳定、可安装的
 `FastLioCore` 公开 API 尚未实现。
 
 一期最后代码提交为
@@ -26,9 +28,10 @@ TF、日志和 PCD 输出。固定回归覆盖消息输入至真实映射核心�
 `1e33b4788e21ac2d22996a3def7e6edf2a3ed2af`，V10b 测试接缝修复提交为
 `bcfe65a69cc0d0708774200ba41292398a63d9da`；原完整交付由主题为
 `milestone(phase3): complete synchronous mapping core refactor` 的
-`ab913272257051d36b2ecb8ff4f98ec970aa3b11` 定位，但已因匿名审查重新
-进入复审整改。仓库没有真实 Mid-360
-录包，因此三期验收只覆盖确定性数值、
+`ab913272257051d36b2ecb8ff4f98ec970aa3b11` 定位。匿名审查整改实现由
+`20cd3d806c17717e3dff3236c2dd6e3c71c20654` 定位，最终整改交付由主题为
+`milestone(phase3-review-fix): close anonymous review findings` 的里程碑
+commit 唯一定位。仓库没有真实 Mid-360 录包，因此三期验收只覆盖确定性数值、
 模块边界、合成容量、构建、接口和无输入启停，不代表真实场景定位精度、
 地图质量、72 小时稳定性或完整端到端等价。详细状态见
 [一期重构任务](重构文档/重构执行文档/归档/一期重构任务.md)，简要说明见
@@ -37,7 +40,7 @@ TF、日志和 PCD 输出。固定回归覆盖消息输入至真实映射核心�
 [已归档二期重构任务](重构文档/重构执行文档/归档/二期重构任务.md)和
 [已归档二期复审修复任务](重构文档/重构执行文档/归档/二期复审修复任务.md)；
 三期历史见[已归档三期重构任务](重构文档/重构执行文档/归档/三期重构任务.md)，
-当前状态见[三期匿名审查整改任务](重构文档/重构执行文档/三期匿名审查整改任务.md)。
+最终整改见[已归档三期匿名审查整改任务](重构文档/重构执行文档/归档/三期匿名审查整改任务.md)。
 
 ## Related Works and Extended Application
 
@@ -351,11 +354,11 @@ Clone the repository and build the current ROS 1 regression node with catkin:
     cd ~/$A_ROS_DIR$/src
     git clone <THIS_REPOSITORY_URL> FAST_LIO
     cd FAST_LIO
-    git submodule update --init
     cd ../..
     catkin_make -DCMAKE_BUILD_TYPE=Release
     source devel/setup.bash
 ```
+- ikd-Tree is tracked directly in this repository; no submodule initialization is required.
 - Remember to source `livox_ros_driver` before configuring or building the ROS 1 target.
 - This ROS 1 node is a regression entry for the current refactor; it is not the final middleware boundary.
 - If you want to use a custom build of PCL, add the following line to ~/.bashrc
