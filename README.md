@@ -2,16 +2,14 @@
 
 当前生产输入只支持 Livox Mid-360 的
 `livox_ros_driver/CustomMsg`。一期已经提取不依赖 ROS、catkin 或 Livox
-消息类型的 C++17 预处理核心，并保留 ROS 1 节点作为临时回归入口；
-二期已建立 ROS-independent 输入前端、扫描/IMU 分组、容量、完整前端
-epoch 和当前四线配置的长期容量证据，并建立 ROS-free IMU 初始化、三态
-结果、传播/去畸变数值、故障原子性及长期容量契约。生产 ROS 1 节点已经
-接入新 IMU 适配、前端协调和处理器；旧同步、过渡测量组和旧 IMU 实现已
-删除，最终 ROS 1 接口 guard 及消息到真实前端/处理器/epoch 协调的
-确定性组合路径已接入固定回归套件。匿名评审后的复审修复又删除处理器孤儿
-首帧时间、把前端测量协议收窄为 ready/not-ready、私有化协调状态，并从
-公开 frontend 安装包移除无用途的 OpenMP 依赖。ROS 2 和完整 FAST-LIO2
-核心库尚未实现。
+消息类型的 C++17 预处理核心，并保留 ROS 1 节点作为临时回归入口；二期
+建立了 ROS-independent 输入前端、扫描/IMU 分组、容量、epoch，以及
+ROS-free IMU 初始化、传播、去畸变和故障原子性契约。三期又建立了内部
+同步 `MappingEngine`，由其独占 EKF、`ImuProcessor`、局部地图/ikd-Tree、
+点面匹配和逐帧 scratch；生产 ROS 1 节点现在只保留参数、调度、发布、
+TF、日志和 PCD 输出。固定回归覆盖消息输入至真实映射核心、完整 IEKF
+`x/P`、地图维护、当前协方差和接口 guard。ROS 2 和最终稳定、可安装的
+`FastLioCore` 公开 API 尚未实现。
 
 一期最后代码提交为
 `3ad1f98027316fd3a5b05f2bff11351b799d404e`，完整一期交付由 annotated tag
@@ -22,15 +20,22 @@ epoch 和当前四线配置的长期容量证据，并建立 ROS-free IMU 初始
 `milestone(phase2): complete input and IMU frontend refactor` 的历史
 里程碑 commit 定位。复审修复实现由
 `8c91b2a02e0eb74ceae247bad7f1bf21987435fa` 定位，最终修复交付由主题为
-`milestone(phase2-review-fix): close anonymous review findings` 的当前
-里程碑 commit 唯一定位。当前没有真实 Mid-360 数据，因此验收结论只覆盖
-模块、构建、适配、安装和无输入启停，不代表真实场景定位精度或完整端到端
-等价。详细状态见
+`milestone(phase2-review-fix): close anonymous review findings` 的历史
+里程碑 commit 唯一定位。三期冻结参考 commit 为
+`d7a2d01135912a37ee2f76456f1d88ce92fcc7c4`，实现检查点为
+`1e33b4788e21ac2d22996a3def7e6edf2a3ed2af`，V10b 测试接缝修复提交为
+`bcfe65a69cc0d0708774200ba41292398a63d9da`；完整交付由主题为
+`milestone(phase3): complete synchronous mapping core refactor` 的当前
+里程碑 commit 唯一定位，阶段任务书已经归档。仓库没有真实 Mid-360
+录包，因此三期验收只覆盖确定性数值、
+模块边界、合成容量、构建、接口和无输入启停，不代表真实场景定位精度、
+地图质量、72 小时稳定性或完整端到端等价。详细状态见
 [一期重构任务](重构文档/重构执行文档/归档/一期重构任务.md)，简要说明见
 [一期完成内容总结](重构文档/重构执行文档/重构已完成内容总结.md)；二期
 状态和证据见
 [已归档二期重构任务](重构文档/重构执行文档/归档/二期重构任务.md)和
-[已归档二期复审修复任务](重构文档/重构执行文档/归档/二期复审修复任务.md)。
+[已归档二期复审修复任务](重构文档/重构执行文档/归档/二期复审修复任务.md)；
+三期见[已归档三期重构任务](重构文档/重构执行文档/归档/三期重构任务.md)。
 
 ## Related Works and Extended Application
 
@@ -173,10 +178,10 @@ execute the following command to download the image and create the container.
 - This command also establishes a new workspace called ``` docker_ws ```, which serves as a shared folder between the Docker container and the host machine. This branch does not bundle a verified real Mid-360 rosbag; place any user-provided input data in the shared workspace.
 - Subsequently, a folder with the same name inside the Docker container will receive this file. Users can then easily play the file within Docker.
 - In this example, we've shared the network of the host machine with the Docker container. Consequently, if users execute the ``` rostopic list ``` command, they will observe identical output whether they run it on the host machine or inside the Docker container."
-### 2.2 Pure C++17 input-core build
+### 2.2 Pure C++17 core build
 
-The preprocessing, frontend, and internal IMU build-contract targets can be
-configured, built and tested without ROS or Livox:
+The preprocessing, frontend, internal IMU, and synchronous mapping targets can
+be configured, built and tested without ROS or Livox:
 
 ```bash
 cmake -S . -B build/core \
@@ -184,7 +189,8 @@ cmake -S . -B build/core \
   -DBUILD_TESTING=ON \
   -DCMAKE_BUILD_TYPE=Release
 cmake --build build/core --target \
-  mid360_preprocessor_test sensor_frontend_test imu_processor_test
+  mid360_preprocessor_test sensor_frontend_test imu_processor_test \
+  mapping_engine_test
 cmake -E chdir build/core ctest --output-on-failure
 ```
 
@@ -228,7 +234,7 @@ cmake --build build/core --target install
 Consumers can then use `find_package(fast_lio CONFIG REQUIRED)` and link
 `fast_lio::core_preprocess` or `fast_lio::core_frontend`. Neither installed
 target requires OpenMP; OpenMP remains a build-tree dependency of the internal
-IKFoM/IMU path and the ROS node. The current
+IKFoM/IMU/mapping path and the ROS node. The current
 `core_frontend` implements raw LiDAR/IMU intake, finite-value validation,
 one-time deferred LiDAR preprocessing, fixed and automatic time correction,
 the three scan-end branches, exclusive measurement grouping, the four capacity
@@ -260,8 +266,7 @@ are enabled; they expose value snapshots only and neither is installed or
 exported. This evidence is limited to the tested four-line configuration and
 frontend-owned reusable scratch. It does not cover other `scan_lines`
 configurations, caller-owned or transferred containers, downstream maps/PCD,
-process RSS, or total allocation counts, and it is not a complete FAST-LIO2
-algorithm API.
+process RSS, or total allocation counts.
 
 Tasks 4.1 through 4.4 build and validate the internal `fast_lio_core_imu` archive from
 separate initialization and propagation translation units. Its ROS-free `ImuProcessor`
@@ -293,8 +298,8 @@ processor-owned buffers on the specified path; it does not cover caller-owned
 or moved output containers, RSS, or total allocation counts.
 
 The production ROS 1 node now maps its existing parameters into the core
-frontend configuration and uses the new IMU adapter, frontend coordinator and
-`ImuProcessor`. This mapping does not add ROS parameters: the four inclusive
+frontend and `MappingEngine` configurations and uses the IMU adapter plus
+frontend coordinator. This mapping does not add ROS parameters: the four inclusive
 limits remain 20 queued-plus-pending LiDAR frames, 80000 source points per
 frame, 400000 queued-plus-pending source points and 1000 queued IMU samples.
 After each `spinOnce()`, pending frontend events are reduced before another
@@ -303,27 +308,26 @@ reference time and is skipped; processing starts with the second group.
 Coordinator durable and pending fields are private; the node and tests can
 only read a durable value snapshot, and pending observations remain accessible
 only to the production coordination functions.
-Successful propagation must report an end time exactly equal to the current
-LiDAR end before any downstream early return. Runtime epoch discontinuities,
-input rejection or eviction, processor faults and invalid completion times
-latch a restart-required state; no production reset/recovery path is exposed.
-The old input queues, synchronization function, locks and old IMU processor
-are no longer present. The node maps the narrow frontend/processor results back
-to the preserved unsynchronized-clock, self-sync and initialization logs, and
-when the existing downstream timing row is emitted, writes that row's current
-ready-group preprocessing duration at the same index.
+`MappingEngine` owns the IMU processor and must prove an end time exactly equal
+to the submitted LiDAR end before downsampling or matching. The ROS coordinator
+only checks that the returned proof belongs to the submitted group and epoch.
+Runtime epoch discontinuities, input rejection or eviction, mapping faults and
+invalid proof identity latch a restart-required state; no production
+reset/recovery path is exposed. The old input queues, synchronization function,
+locks, old IMU processor, node-owned EKF/map and matching globals are no longer
+present.
 
 The existing `ros1_frontend_pipeline_test` xUnit constructs ROS timestamps
 from integer seconds/nanoseconds and sends synthetic Livox/IMU messages through
-both production adapters, the real frontend, a fixed test-owned IKFoM/
-`ImuProcessor`, and the production coordinator. It covers the first-group
-skip, ten initialization results without propagation timestamps, successful
-empty-cloud propagation before a simulated downstream early return, D2
-capacity/epoch events, same-spin `X > F`, startup self-sync, runtime fault
-latching, invalid completion proof, and a real processor fault after a group
-has moved. Compile-time checks keep reset/resume/recovery APIs and recovery
-anchors absent. This test never enters matching, map maintenance, or publish
-algorithms and does not establish end-to-end localization equivalence.
+both production adapters, the real frontend, synchronous mapping core, and the
+production coordinator. It covers first-group skip, initialization, verified
+propagation and mapping proof, D2 capacity/epoch events, same-spin `X > F`,
+startup self-sync, runtime fault latching and invalid proof identity.
+Compile-time checks keep reset/resume/recovery APIs absent. Dedicated no-ROS
+mapping tests additionally replay coordinate transforms, four downsampling
+boundaries, local-map movement, five-neighbor point-to-plane matching, complete
+IEKF `x/P`, map insertion and current-frame covariance. These deterministic
+tests do not establish real-data localization or map-quality equivalence.
 
 `Pose6D.msg` remains part of the ROS 1 interface. The initialization, complete
 state and capacity snapshot helpers are build-tree-only, return values rather
@@ -332,10 +336,10 @@ is also test-only. Five IKFoM header helpers are now `inline` so the internal
 archive and multiple test translation units link without ODR violations.
 
 The standalone no-ROS install does not install or export
-`fast_lio_core_imu`, its internal headers, the ROS node, the IMU adapter,
-frontend coordinator, or IKFoM internals. Its consumers still receive only
-`fast_lio::core_preprocess` and `fast_lio::core_frontend`, without an OpenMP
-package dependency.
+`fast_lio_core_imu`, `fast_lio_core_mapping`, their internal headers, the ROS
+node, adapters, frontend coordinator, IKFoM, or ikd-Tree internals. Its
+consumers still receive only `fast_lio::core_preprocess` and
+`fast_lio::core_frontend`, without an OpenMP package dependency.
 
 ### 2.3 Temporary ROS 1 regression build
 
@@ -365,17 +369,19 @@ catkin_test_results --all build/test_results
 The current suite reports eight test cases. With
 `CATKIN_ENABLE_TESTING=OFF`, no project test executable or xUnit entry is
 generated. `catkin_make install` installs the node, two core archives, public
-core headers, config, launch and RViz resources. The deterministic combination
-cases remain inside the existing `ros1_frontend_pipeline_test`, while
+core headers, config, launch and RViz resources; the internal mapping archive
+and its headers are not installed. The deterministic combination cases remain
+inside the existing `ros1_frontend_pipeline_test`, while
 `runtime_paths_test` first runs the zero-argument runtime-path binary and then
 the final ROS 1 interface guard in the same catkin devel environment; neither
 adds a ninth result. The guard keeps the canonical manifest and SHA inventory
 byte-frozen while checking 32 parameters, 8 topics, protected resources/logs/
 files/TF/message behavior and the exact install/export plan. It covers explicit
 and template-deduced ROS graph calls, `/path` startup metadata/history,
-Odometry defaults, both protected point-cloud conversions and both binary PCD
-writers. It is deliberately strict source/build checking, not a compiler AST
-or runtime-equivalence test.
+the current covariance mapping, exact IKFoM quaternion coefficients, both
+protected point-cloud conversions and both binary PCD writers. It is
+deliberately strict source/build checking, not a compiler AST or
+runtime-equivalence test.
 
 ## 3. Run the Mid-360 ROS 1 regression entry
 
@@ -409,12 +415,14 @@ node terminates. Set `common/output_directory` to choose the output root. An
 empty value uses `$ROS_HOME/fast_lio`; if `ROS_HOME` is unset, it uses
 `<cwd>/fast_lio`. Runtime logs use the sibling `<output-root>/Log/` directory.
 The confirmed D2-9 difference removes the old empty `imu.txt`: neither the
-core nor the ROS 1 boundary creates that file. This is the only approved final
-application-interface difference; the final task 5.2 guard checks the remaining
-parameter, topic, published-data, TF, selected log-trigger, runtime-file,
-message and install surfaces, including each PCD name/path, trigger and binary
-writer. This is an interface and build guard, not evidence of runtime numerical
-or end-to-end equivalence.
+core nor the ROS 1 boundary creates that file. D3-11 is the only additional
+user-visible output difference: each Odometry now carries the current
+post-update covariance instead of the legacy one-frame-late value; its mapping
+formula, pose, TF, topic, message type and frames are unchanged. The interface
+guard checks the remaining parameter, topic, published-data, TF, selected
+log-trigger, runtime-file, message and install surfaces, including each PCD
+name/path, trigger and binary writer. This is an interface and build guard, not
+evidence of runtime numerical or end-to-end equivalence.
 Long runs can consume substantial memory when the interval is `-1`.
 
 *Tips for pcl_viewer:*

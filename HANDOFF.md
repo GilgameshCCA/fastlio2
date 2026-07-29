@@ -2,64 +2,60 @@
 
 ## 当前阶段
 
-一期交付由 annotated tag `phase1-final` 标识。二期“输入与 IMU 前端
-核心化”及匿名评审后的 `phase2-review-fix` 均已完成实现、验证、文档、
-归档和完整 diff 审查。二期原实现检查点为
-`72ceb58dcac418a05b5a54cb1a03d4bb006f5e77`，复审修复实现检查点为
-`8c91b2a02e0eb74ceae247bad7f1bf21987435fa`；最终修复交付由主题为
-`milestone(phase2-review-fix): close anonymous review findings` 的当前
-里程碑 commit 唯一定位。
+三期“同步式下游算法核心化”已完成实现、统一验证、V10a/V10b 审查、
+集中式文档、归档和最终 Git 里程碑。冻结参考 commit 为
+`d7a2d01135912a37ee2f76456f1d88ce92fcc7c4`，实现检查点为
+`1e33b4788e21ac2d22996a3def7e6edf2a3ed2af`，D3-12 的 ikd-Tree 子模块
+提交为 `3f5917ed7ca2e1f0b61485825e1b998b4fb3f720`；V10b 的测试接缝修复
+提交为 `bcfe65a69cc0d0708774200ba41292398a63d9da`。
 
-阶段记录见[已归档二期任务](重构文档/重构执行文档/归档/二期重构任务.md)
-和[已归档二期复审修复任务](重构文档/重构执行文档/归档/二期复审修复任务.md)。
-
-用户已选择三期“方案 A：同步式下游算法核心化”，并于 2026-07-29 确认
-D3-2 至 D3-9 全部采用任务书推荐方案，同时预授权 V10b 通过后的最终机械
-操作。任务、范围、已确认决策和验收要求见
-[三期重构任务](重构文档/重构执行文档/三期重构任务.md)。三期继续保留
-ROS 1 回归入口，不引入 ROS 2、核心调度/发布线程或异步输出；ikd-Tree
-既有内部重建线程及其时序语义保持。D3-5/D3-9 联合采用成功输出原子性
-优先的方案 A：核心保留更新前日志和 IEKF 诊断逻辑事件，地图成功后 ROS
-再按逻辑顺序写成功帧日志并发布；fault 只输出已发生诊断和终止诊断并锁存
-X。当前尚未修改生产代码，下一步先建立下游稳定参考。
+用户已确认 D3-2 至 D3-12：D3-5/D3-9 联合采用成功输出原子性优先的
+方案 A，D3-10 拒绝兼容未定义 scratch 越界，D3-11 采用方案 B 发布当前
+更新后协方差，D3-12 采用方案 A 释放静态根哨兵。最终机械归档和里程碑
+操作已按预授权完成。完整任务、证据和权衡见
+[已归档三期重构任务](重构文档/重构执行文档/归档/三期重构任务.md)。
 
 ## 最近交付
 
-- 任务 0.1 已确认三期起点 HEAD、分支、远端差异、暂存区和未跟踪文件；
-  两份受保护用户修改的 binary patch SHA-256 与任务书记录一致。
-- 任务 0.2 已在全新目录完成无 ROS、Sanitizer、Valgrind、ROS/catkin、
-  接口 guard 和无输入启停基线；仓库内未发现真实 Mid-360 录包。
-- D3-2 至 D3-9 均按任务书推荐方案确认；`MappingEngine` 的所有权、传播
-  门禁、同步只读视图、方案 A 输出原子性、容量证据、排除项和内部安装面
-  已固定，最终机械归档与里程碑操作已获预授权。
+- 新建内部 ROS-free `fast_lio_core_mapping`，由 `MappingEngine` 独占 EKF、
+  `ImuProcessor`、局部地图/ikd-Tree、点面匹配和逐帧 scratch；传播证明、
+  结果视图、故障及逻辑输出阶段均通过闭合值契约返回。
+- `src/laserMapping.cpp` 已只保留 ROS 1 参数、调度、发布、TF、日志和 PCD
+  职责；ROS 协调层只核对 group/epoch 传播证明并锁存 fault。
+- 冻结 fixture 已实际回放坐标变换、四类降采样边界、地图/FOV/近邻/插入、
+  测量模型、完整 IEKF `x/P`、当前协方差、控制流和两类 fault。
+- IKFoM 动态测量回调支持实例安全 callable；ikd-Tree 在重复 Build 和
+  析构时释放静态根哨兵，不改变真实节点或查询/删除/插入结果。
+- V10a 的 5 组实现 findings 和 V10b 的 1 组测试接缝 finding 均已关闭，
+  当前为 0 blocking、0 major、0 minor 未关闭。
 
 ## 验证结果
 
-- 全新无 ROS Release 核心 CTest 精确 `3/3` 通过；三个核心二进制在严格
-  ASan/LSan/UBSan 环境直接通过。
-- Valgrind 3.18.1 对三个核心测试均为 0 error，definite/indirect/possible
-  leak 全 0；IMU 测试只保留已知 libgomp 初始化持有的 8 字节 reachable。
-- ROS/catkin Release 全构建、7 个 C++ 二进制和节点启动脚本直接通过；
-  xUnit 精确 8 项，0 errors、0 failures、0 skipped。接口 guard 保持
-  32 个参数、8 个 topic、摘要 `536b0d4958ef`。
-- 无输入节点运行 5 秒后经 SIGINT 正常退出，日志无 ERROR/FATAL。
-- GCC 11.4 TSan 对 ikd-Tree 探针和最小线程程序均在启动时报告
-  `unexpected memory mapping`；当前只形成不可用证明，不声明数据竞争自由。
+- 全新无 ROS Release CTest 精确 `4/4` 通过；严格
+  ASan/LSan/UBSan 同样 `4/4` 通过且无报告。
+- 10000 组确定序列状态有限、预热容量不增长，固定扫描分布下地图有效/
+  总节点最大值均不超过 45；79,999 点近容量降采样通过。
+- Valgrind 逻辑路径全部通过，definite/indirect leak 为 0；仅观察到
+  608 字节 libgomp TLS 的 possible leak，严格 LSan 无泄漏。
+- TSan 探针在当前宿主启动即报告 `unexpected memory mapping`；替代的
+  并发重建压力及构造/查询/插入/析构生命周期通过，不声明数据竞争自由。
+- ROS/catkin Release 的 FAST_LIO 节点和测试目标构建通过；精确 8 份
+  xUnit 汇总为 8 tests、0 errors、0 failures、0 skipped。接口 guard
+  保持 32 参数、8 topic、摘要 `536b0d4958ef`。
+- 测试关闭的生产映射归档不含测试接缝符号；安装树未新增映射、IKFoM 或
+  ikd-Tree 文件。两份受保护用户 patch SHA-256 保持不变。
 
 ## 当前风险与下一步
 
 - 尚无真实 Mid-360 录包；现有证据不覆盖真实定位精度、完整地图输出、
   长时积压或时间戳抖动。
-- 独占测量组当前仍为故障原子性复制点云，前端仍逐项复制 IMU；只有建立
-  真实帧耗时、分配和 RSS 基线后，才评估移动消费或双缓冲。
-- 核心队列有界不代表 ROS subscriber 队列有界；改变队列 `200000` 或 IMU
-  间隔策略前，应先用真实录包测量回调积压、突发量和原始时间间隔分布。
-- 点面匹配、IEKF 测量更新、局部地图和 ikd-Tree 当前没有独立数值 fixture
-  或核心测试；三期必须先建立正常等价基线，再迁移生产所有权。
-- 当前宿主 TSan 运行时不可用；后续必须执行 ikd-Tree 并发重建压力及构造、
-  查询、插入和析构生命周期测试，并保留数据竞争自由未证明的风险。
+- 当前宿主无法形成有效 TSan 结果；即使替代并发压力通过，ikd-Tree 数据
+  竞争自由仍未证明。
 - `pcd_save.interval=-1`、路径历史和运行计时记录的长期内存策略不在三期
   实现范围，D3-7 已确认三期只记录风险，不改变兼容语义。
-- 下一步按任务 1.1 至 1.5 字符化旧下游、建立确定参考 harness 和完整
-  fixture；生产迁移必须晚于参考基线审查与固定。
-- 当前里程碑未推送、未建 PR、未发布或部署。
+- 新拉取的第三方 `livox_ros_driver` 默认 `all` 目标与当前系统头/C++ 标准
+  不兼容；本期只验证其消息生成及 FAST_LIO 自身全部节点/测试目标，不修改
+  第三方源码。
+- 三期没有未关闭的 blocking/major/minor finding；进入下一阶段前应建立
+  新任务书并重新确认范围，不在本阶段顺手扩展。
+- 最终里程碑只在本地建立，未推送、未建 PR、未发布或部署。
