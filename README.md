@@ -9,6 +9,8 @@ ROS-free IMU 初始化、传播、去畸变和故障原子性契约。三期又�
 点面匹配和逐帧 scratch；生产 ROS 1 节点现在只保留参数、调度、发布、
 TF、日志和 PCD 输出。匿名审查整改又把 ikd-Tree 改为父仓库可复现的
 vendored 源码，恢复非阻塞统计/timing 契约，并按需生成完整输出点云。
+第二轮复审进一步把 mapping 测试宏隔离到 testable archive，生产和 ROS
+翻译单元统一使用无测试宏的类型定义，并恢复控制台 legacy pre-map 计时。
 固定回归覆盖消息输入至真实映射核心、完整 IEKF `x/P`、地图维护、当前
 协方差、ROS 结果转换和接口 guard。ROS 2 和最终稳定、可安装的
 `FastLioCore` 公开 API 尚未实现。
@@ -31,6 +33,9 @@ vendored 源码，恢复非阻塞统计/timing 契约，并按需生成完整输
 `ab913272257051d36b2ecb8ff4f98ec970aa3b11` 定位。匿名审查整改实现由
 `20cd3d806c17717e3dff3236c2dd6e3c71c20654` 定位，最终整改交付由主题为
 `milestone(phase3-review-fix): close anonymous review findings` 的里程碑
+commit 唯一定位。二次整改实现由
+`2e48270854187abe219ecf545574f1722acbd234` 定位，最新完整交付由主题为
+`milestone(phase3-review-fix): close second review findings` 的里程碑
 commit 唯一定位。仓库没有真实 Mid-360 录包，因此三期验收只覆盖确定性数值、
 模块边界、合成容量、构建、接口和无输入启停，不代表真实场景定位精度、
 地图质量、72 小时稳定性或完整端到端等价。详细状态见
@@ -40,7 +45,8 @@ commit 唯一定位。仓库没有真实 Mid-360 录包，因此三期验收只�
 [已归档二期重构任务](重构文档/重构执行文档/归档/二期重构任务.md)和
 [已归档二期复审修复任务](重构文档/重构执行文档/归档/二期复审修复任务.md)；
 三期历史见[已归档三期重构任务](重构文档/重构执行文档/归档/三期重构任务.md)，
-最终整改见[已归档三期匿名审查整改任务](重构文档/重构执行文档/归档/三期匿名审查整改任务.md)。
+第一轮整改见[已归档三期匿名审查整改任务](重构文档/重构执行文档/归档/三期匿名审查整改任务.md)，
+最新整改见[已归档三期匿名审查二次整改任务](重构文档/重构执行文档/归档/三期匿名审查二次整改任务.md)。
 
 ## Related Works and Extended Application
 
@@ -339,9 +345,14 @@ state and capacity snapshot helpers are build-tree-only, return values rather
 than mutable storage, and are not installed; the narrow missing-anchor injector
 is also test-only. Five IKFoM header helpers are now `inline` so the internal
 archive and multiple test translation units link without ODR violations.
+When tests are enabled, the production mapping archive remains free of
+`FAST_LIO_MAPPING_ENGINE_TESTING`; only `mapping_engine_test` links the
+separate testable mapping archive whose translation units share that macro.
+ROS libraries, combination tests, and the node continue to use the production
+archive.
 
 The standalone no-ROS install does not install or export
-`fast_lio_core_imu`, `fast_lio_core_mapping`, their internal headers, the ROS
+`fast_lio_core_imu`, either mapping archive, their internal headers, the ROS
 node, adapters, frontend coordinator, IKFoM, or ikd-Tree internals. Its
 consumers still receive only `fast_lio::core_preprocess` and
 `fast_lio::core_frontend`, without an OpenMP package dependency.
