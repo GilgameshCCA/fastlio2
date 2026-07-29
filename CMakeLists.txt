@@ -105,8 +105,6 @@ target_include_directories(fast_lio_core_frontend
 target_link_libraries(fast_lio_core_frontend
   PUBLIC
     fast_lio_core_preprocess
-  PRIVATE
-    OpenMP::OpenMP_CXX
 )
 set_target_properties(fast_lio_core_frontend PROPERTIES
   EXPORT_NAME core_frontend
@@ -187,8 +185,6 @@ if(FAST_LIO_BUILD_TESTS)
   target_link_libraries(fast_lio_core_frontend_testable
     PUBLIC
       fast_lio_core_preprocess
-    PRIVATE
-      OpenMP::OpenMP_CXX
   )
   fast_lio_enable_sanitizers(fast_lio_core_frontend_testable)
 
@@ -439,9 +435,6 @@ if(FAST_LIO_BUILD_ROS1)
     )
     add_dependencies(ros1_frontend_pipeline_test
       ${catkin_EXPORTED_TARGETS}
-    )
-    target_compile_definitions(ros1_frontend_pipeline_test PRIVATE
-      FAST_LIO_IMU_PROCESSOR_TESTING
     )
     target_link_libraries(ros1_frontend_pipeline_test PRIVATE
       fast_lio_core_frontend

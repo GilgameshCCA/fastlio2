@@ -866,6 +866,36 @@ def verify_exported_libraries(config: str) -> None:
     )
 
 
+def verify_public_frontend_dependency_boundary() -> None:
+    """Keep the installed frontend and its test twin independent of OpenMP."""
+    cmake = (REPOSITORY / "CMakeLists.txt").read_text(encoding="utf-8")
+    frontend_links = extract_region(
+        cmake,
+        "target_link_libraries(fast_lio_core_frontend",
+        "set_target_properties(fast_lio_core_frontend",
+    )
+    testable_links = extract_region(
+        cmake,
+        "target_link_libraries(fast_lio_core_frontend_testable",
+        "fast_lio_enable_sanitizers(fast_lio_core_frontend_testable",
+    )
+    package_config = (
+        REPOSITORY / "cmake/fast_lioConfig.cmake.in"
+    ).read_text(encoding="utf-8")
+    require(
+        "OpenMP::OpenMP_CXX" not in frontend_links,
+        "public core_frontend links OpenMP",
+    )
+    require(
+        "OpenMP::OpenMP_CXX" not in testable_links,
+        "testable core_frontend links unused OpenMP",
+    )
+    require(
+        "find_dependency(OpenMP" not in package_config,
+        "installed package still requires OpenMP",
+    )
+
+
 def verify_install_plan(build_directory: Path) -> None:
     """Verify exact public install/export mappings and reject internal targets."""
     plan_path = build_directory / "cmake_install.cmake"
@@ -921,6 +951,7 @@ def main() -> int:
         verify_selected_logs(manifest)
         verify_runtime_files(manifest)
         verify_pose6d(manifest)
+        verify_public_frontend_dependency_boundary()
         verify_install_plan(arguments.build_directory.resolve())
     except (
         AssertionError, KeyError, OSError, subprocess.CalledProcessError,

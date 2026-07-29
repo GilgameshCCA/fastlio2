@@ -176,9 +176,6 @@ void requireInitializationSnapshotsEqual(
   require(
       actual.sample_count == expected.sample_count &&
           actual.needs_initialization == expected.needs_initialization &&
-          scalarValuesEqual(
-              actual.first_lidar_time_seconds,
-              expected.first_lidar_time_seconds) &&
           retainedImuValuesEqual(actual.last_imu, expected.last_imu) &&
           optionalScalarValuesEqual(
               actual.last_lidar_end_time_seconds,

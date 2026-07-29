@@ -91,8 +91,8 @@ class CombinationFixture {
   // Returns the exact production configuration used by this fixture.
   const core::SensorFrontendConfig& config() const;
 
-  // Returns the durable production coordinator state.
-  const ros1::EpochCoordinatorState& state() const;
+  // Returns a value snapshot of durable production coordinator state.
+  ros1::EpochCoordinatorSnapshot state() const;
 
   // Returns the caller-owned processor output cloud.
   const core::ImuPointCloud& output() const;

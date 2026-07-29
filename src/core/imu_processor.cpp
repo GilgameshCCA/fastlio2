@@ -102,7 +102,6 @@ ImuProcessor::ImuProcessor()
       mean_angular_velocity_(Eigen::Vector3d::Zero()),
       last_angular_velocity_(Eigen::Vector3d::Zero()),
       last_scaled_acceleration_(Eigen::Vector3d::Zero()),
-      first_lidar_time_seconds_(0.0),
       last_lidar_end_time_seconds_(std::nullopt),
       initialization_sample_count_(1),
       needs_initialization_(true) {}
@@ -128,11 +127,6 @@ void ImuProcessor::setExtrinsic(const Eigen::Vector3d& translation) {
 void ImuProcessor::setExtrinsic(const Eigen::Matrix4d& transform) {
   lidar_translation_wrt_imu_ = transform.block<3, 1>(0, 3);
   lidar_rotation_wrt_imu_ = transform.block<3, 3>(0, 0);
-}
-
-// Stores the coordinator's first LiDAR reference without starting processing.
-void ImuProcessor::setFirstLidarTime(double timestamp_seconds) {
-  first_lidar_time_seconds_ = timestamp_seconds;
 }
 
 // Stores the configured gyroscope covariance vector.

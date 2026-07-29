@@ -221,7 +221,7 @@ core::MeasurementResult CombinationFixture::fetch() {
 // Coordinates one fetched result through the production first-frame seam.
 ros1::MeasurementAction CombinationFixture::coordinateMeasurement(
     const core::MeasurementResult& result) {
-  return ros1::coordinateMeasurement(state_, result, processor_);
+  return ros1::coordinateMeasurement(state_, result);
 }
 
 // Processes one moved group with the real internal IMU processor.
@@ -243,9 +243,9 @@ const core::SensorFrontendConfig& CombinationFixture::config() const {
   return config_;
 }
 
-// Returns the durable production coordinator state.
-const ros1::EpochCoordinatorState& CombinationFixture::state() const {
-  return state_;
+// Returns a value snapshot of durable production coordinator state.
+ros1::EpochCoordinatorSnapshot CombinationFixture::state() const {
+  return state_.snapshot();
 }
 
 // Returns the caller-owned processor output cloud.

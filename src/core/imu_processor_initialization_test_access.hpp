@@ -43,8 +43,6 @@ struct ImuProcessorInitializationSnapshot {
   int sample_count;
   // Whether the next valid group still executes process-first initialization.
   bool needs_initialization;
-  // Coordinator-supplied process-first LiDAR reference time.
-  double first_lidar_time_seconds;
   // Explicit retained previous IMU value.
   std::optional<GroupedImuSample> last_imu;
   // Explicit previous LiDAR-end anchor.
@@ -75,7 +73,6 @@ class ImuProcessorInitializationTestAccess {
         processor.last_scaled_acceleration_,
         processor.initialization_sample_count_,
         processor.needs_initialization_,
-        processor.first_lidar_time_seconds_,
         processor.last_imu_,
         processor.last_lidar_end_time_seconds_};
   }

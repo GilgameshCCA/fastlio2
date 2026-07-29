@@ -159,23 +159,21 @@ enum class MeasurementStatus {
   // One complete exclusive measurement group is present.
   kReady,
   // Current accepted inputs do not yet form a complete group.
-  kNotReady,
-  // Accepted state cannot produce a valid group under the confirmed contract.
-  kFault
+  kNotReady
 };
 
 /**
  * Value returned by tryGetMeasurement().
  *
  * measurement is engaged exactly for kReady. Its epoch_id equals this
- * result's epoch_id; kNotReady and kFault never expose stale group storage.
+ * result's epoch_id; kNotReady never exposes stale group storage.
  */
 struct MeasurementResult {
-  // Ready, not-ready, or confirmed frontend fault for this attempt.
+  // Ready or not-ready for this attempt.
   MeasurementStatus status;
   // Frontend epoch observed by this attempt.
   std::uint64_t epoch_id;
-  // Exclusively owned ready group, absent for not-ready and fault results.
+  // Exclusively owned ready group, absent for not-ready results.
   std::optional<MeasurementGroup> measurement;
   // Exact wall duration of this ready group's one preprocessing pass.
   std::optional<double> preprocessing_duration_seconds;

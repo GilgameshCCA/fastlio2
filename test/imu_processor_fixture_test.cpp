@@ -90,7 +90,6 @@ void configureReplay(
       vectorFromArray(fixture.gyroscope_bias_covariance));
   processor.setAccelerometerBiasCovariance(
       vectorFromArray(fixture.accelerometer_bias_covariance));
-  processor.setFirstLidarTime(fixture.first_lidar_time_seconds);
 
   initializeFilter(filter);
   state_ikfom state = filter.get_x();
@@ -356,12 +355,6 @@ void replayFixture(const std::string& case_name) {
       filter,
       fixture.expected_startup_filter,
       case_name + " startup");
-  require(
-      ImuProcessorInitializationTestAccess::snapshot(processor)
-              .first_lidar_time_seconds ==
-          fixture.first_lidar_time_seconds,
-      case_name + ": first LiDAR time");
-
   for (std::size_t call_index = 0;
        call_index < fixture.calls.size();
        ++call_index) {

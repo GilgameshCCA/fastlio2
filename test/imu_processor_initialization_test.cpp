@@ -65,7 +65,6 @@ void verifyInitializationDefaults() {
   require(
       snapshot.sample_count == 1 &&
           snapshot.needs_initialization &&
-          snapshot.first_lidar_time_seconds == 0.0 &&
           !snapshot.last_imu.has_value() &&
           !snapshot.last_lidar_end_time_seconds.has_value(),
       "initial processor bookkeeping defaults");
@@ -93,6 +92,18 @@ struct HasLegacyReset<
     std::void_t<decltype(std::declval<Processor&>().Reset())>>
     : std::true_type {};
 
+// Detects the orphan first-LiDAR-time setter removed by the review fix.
+template <typename Processor, typename = void>
+struct HasFirstLidarTimeSetter : std::false_type {};
+
+// Specializes when the public orphan setter is still available.
+template <typename Processor>
+struct HasFirstLidarTimeSetter<
+    Processor,
+    std::void_t<decltype(
+        std::declval<Processor&>().setFirstLidarTime(0.0))>>
+    : std::true_type {};
+
 // Verifies the first I group against a fixed state and covariance golden.
 void verifyFirstInitializationGolden() {
   ImuProcessor processor;
@@ -104,8 +115,6 @@ void verifyFirstInitializationGolden() {
   processor.setExtrinsic(
       Eigen::Vector3d(0.5, -0.25, 1.25),
       extrinsic_rotation);
-  processor.setFirstLidarTime(9.75);
-
   ImuFilter filter;
   initializeFilter(filter);
   Eigen::Matrix3d body_rotation;
@@ -154,7 +163,6 @@ void verifyFirstInitializationGolden() {
   require(
       snapshot.sample_count == 3 &&
           snapshot.needs_initialization &&
-          snapshot.first_lidar_time_seconds == 9.75 &&
           snapshot.last_imu.has_value() &&
           snapshot.last_imu->sample.raw_timestamp_seconds == 10.05 &&
           snapshot.last_imu->sample.linear_acceleration ==
@@ -299,6 +307,7 @@ void verifyImuProcessorInitialization() {
                 ProcessSignature>);
   static_assert(!HasLowercaseReset<ImuProcessor>::value);
   static_assert(!HasLegacyReset<ImuProcessor>::value);
+  static_assert(!HasFirstLidarTimeSetter<ImuProcessor>::value);
 
   verifyInitializationDefaults();
   verifyFirstInitializationGolden();

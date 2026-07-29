@@ -145,8 +145,6 @@ class ImuProcessor {
   void setExtrinsic(const Eigen::Vector3d& translation);
   // Sets LiDAR-to-IMU transform from one homogeneous matrix.
   void setExtrinsic(const Eigen::Matrix4d& transform);
-  // Records the process-first LiDAR reference time supplied by the coordinator.
-  void setFirstLidarTime(double timestamp_seconds);
   // Stores gyroscope covariance; process() rejects invalid values atomically.
   void setGyroscopeCovariance(const Eigen::Vector3d& covariance);
   // Stores accelerometer covariance; process() rejects invalid values atomically.
@@ -199,7 +197,6 @@ class ImuProcessor {
   Eigen::Vector3d mean_angular_velocity_;
   Eigen::Vector3d last_angular_velocity_;
   Eigen::Vector3d last_scaled_acceleration_;
-  double first_lidar_time_seconds_;
   std::optional<double> last_lidar_end_time_seconds_;
   int initialization_sample_count_;
   bool needs_initialization_;

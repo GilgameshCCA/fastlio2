@@ -126,7 +126,6 @@ bool ImuProcessor::canProcess(
       !covarianceIsValid(accelerometer_bias_covariance_) ||
       !lidar_rotation_wrt_imu_.allFinite() ||
       !lidar_translation_wrt_imu_.allFinite() ||
-      !std::isfinite(first_lidar_time_seconds_) ||
       !mean_acceleration_.allFinite() ||
       !std::isfinite(mean_acceleration_.norm()) ||
       mean_acceleration_.norm() <= 0.0 ||

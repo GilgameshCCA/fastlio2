@@ -1,6 +1,5 @@
 #include "ros1_frontend_coordinator_test.hpp"
 
-#include "imu_processor_initialization_test_access.hpp"
 #include "ros1/frontend_pipeline.hpp"
 
 #include <cmath>
@@ -10,14 +9,14 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <utility>
 
 namespace {
 
 using fast_lio::core::FrontendCounters;
 using fast_lio::core::ImuProcessResult;
 using fast_lio::core::ImuProcessStatus;
-using fast_lio::core::ImuProcessor;
-using fast_lio::core::ImuProcessorInitializationTestAccess;
 using fast_lio::core::MeasurementGroup;
 using fast_lio::core::MeasurementResult;
 using fast_lio::core::MeasurementStatus;
@@ -25,9 +24,33 @@ using fast_lio::core::PushResult;
 using fast_lio::core::PushStatus;
 using fast_lio::core::ResetReason;
 using fast_lio::ros1::EpochCoordinatorState;
+using fast_lio::ros1::EpochCoordinatorSnapshot;
 using fast_lio::ros1::MeasurementAction;
 using fast_lio::ros1::ProcessAction;
 using fast_lio::ros1::SpinAction;
+
+// Detects direct caller access to one durable coordinator field.
+template <typename State, typename = void>
+struct HasPublicFaultLatch : std::false_type {};
+
+// Specializes while the durable fault state remains publicly writable.
+template <typename State>
+struct HasPublicFaultLatch<
+    State,
+    std::void_t<decltype(std::declval<State&>().fault_latched)>>
+    : std::true_type {};
+
+// Detects direct caller access to one pending callback aggregate.
+template <typename State, typename = void>
+struct HasPublicPendingFrontendResult : std::false_type {};
+
+// Specializes while callback aggregates remain publicly writable.
+template <typename State>
+struct HasPublicPendingFrontendResult<
+    State,
+    std::void_t<decltype(
+        std::declval<State&>().pending_frontend_result)>>
+    : std::true_type {};
 
 // Stops the coordinator contract test with one precise diagnostic.
 void require(bool condition, const std::string& message) {
@@ -58,6 +81,40 @@ MeasurementResult makeReadyMeasurement(
       {}};
   return MeasurementResult{
       MeasurementStatus::kReady, epoch_id, std::move(group)};
+}
+
+// Advances the coordinator to one accepted frontend epoch.
+void setFrontendEpoch(
+    EpochCoordinatorState& state,
+    std::uint64_t epoch_id) {
+  fast_lio::ros1::recordFrontendPushResult(
+      state, makePushResult(PushStatus::kAccepted, epoch_id));
+  require(
+      fast_lio::ros1::coordinateAfterSpinOnce(state) ==
+          SpinAction::kContinue,
+      "frontend epoch setup did not continue");
+}
+
+// Reaches the production processing state through two ready measurements.
+void beginProcessing(
+    EpochCoordinatorState& state,
+    std::uint64_t epoch_id,
+    double begin_time) {
+  if (state.snapshot().frontend_epoch_id != epoch_id) {
+    setFrontendEpoch(state, epoch_id);
+  }
+  MeasurementResult first =
+      makeReadyMeasurement(epoch_id, begin_time, begin_time + 0.1);
+  require(
+      fast_lio::ros1::coordinateMeasurement(state, first) ==
+          MeasurementAction::kSkipFirst,
+      "processing setup did not skip the first group");
+  MeasurementResult second =
+      makeReadyMeasurement(epoch_id, begin_time + 0.2, begin_time + 0.3);
+  require(
+      fast_lio::ros1::coordinateMeasurement(state, second) ==
+          MeasurementAction::kProcess,
+      "processing setup did not select the second group");
 }
 
 // Verifies node parameter values map once into the complete core configuration.
@@ -91,15 +148,17 @@ void verifyStartupSelfSync() {
           PushStatus::kAccepted,
           1,
           ResetReason::kSelfSyncEstablished));
+  EpochCoordinatorSnapshot snapshot = state.snapshot();
   require(
-      state.frontend_epoch_id == 0 && !state.fault_latched,
+      snapshot.frontend_epoch_id == 0 && !snapshot.fault_latched,
       "callback-side recording coordinated an event early");
   require(
       fast_lio::ros1::coordinateAfterSpinOnce(state) ==
           SpinAction::kContinue,
       "startup self-sync did not remain legal");
+  snapshot = state.snapshot();
   require(
-      state.frontend_epoch_id == 1 && !state.fault_latched,
+      snapshot.frontend_epoch_id == 1 && !snapshot.fault_latched,
       "startup self-sync did not retain the latest epoch");
 }
 
@@ -130,7 +189,7 @@ void verifyStartupInputLossDoesNotLatchFault() {
           SpinAction::kContinue,
       "startup rejection or eviction unexpectedly latched X");
   require(
-      state.adapter_rejection_count == 1,
+      state.snapshot().adapter_rejection_count == 1,
       "adapter rejection count was not retained");
 }
 
@@ -138,7 +197,7 @@ void verifyStartupInputLossDoesNotLatchFault() {
 void verifyPostStartEventsLatchFault() {
   {
     EpochCoordinatorState state;
-    state.processor_received_group = true;
+    beginProcessing(state, 0, 1.0);
     fast_lio::ros1::recordAdapterRejection(state);
     require(
         fast_lio::ros1::coordinateAfterSpinOnce(state) ==
@@ -147,7 +206,7 @@ void verifyPostStartEventsLatchFault() {
   }
   {
     EpochCoordinatorState state;
-    state.processor_received_group = true;
+    beginProcessing(state, 0, 1.0);
     fast_lio::ros1::recordFrontendPushResult(
         state, makePushResult(PushStatus::kRejected, 4));
     require(
@@ -157,7 +216,7 @@ void verifyPostStartEventsLatchFault() {
   }
   {
     EpochCoordinatorState state;
-    state.processor_received_group = true;
+    beginProcessing(state, 0, 1.0);
     fast_lio::ros1::recordFrontendPushResult(
         state,
         makePushResult(PushStatus::kAcceptedWithLidarEviction, 4));
@@ -168,7 +227,7 @@ void verifyPostStartEventsLatchFault() {
   }
   {
     EpochCoordinatorState state;
-    state.processor_received_group = true;
+    beginProcessing(state, 0, 1.0);
     fast_lio::ros1::recordFrontendPushResult(
         state,
         makePushResult(
@@ -180,7 +239,7 @@ void verifyPostStartEventsLatchFault() {
   }
   {
     EpochCoordinatorState state;
-    state.processor_received_group = true;
+    beginProcessing(state, 0, 1.0);
     fast_lio::ros1::recordFrontendPushResult(
         state,
         makePushResult(
@@ -197,7 +256,7 @@ void verifyPostStartEventsLatchFault() {
 // Verifies same-spin events are all retained and X dominates F.
 void verifySameSpinPriority() {
   EpochCoordinatorState state;
-  state.frontend_epoch_id = 8;
+  setFrontendEpoch(state, 8);
   fast_lio::ros1::recordFrontendPushResult(
       state,
       makePushResult(
@@ -216,47 +275,42 @@ void verifySameSpinPriority() {
           SpinAction::kFaultLatched,
       "same-spin X did not dominate F");
   require(
-      state.frontend_epoch_id == 10,
+      state.snapshot().frontend_epoch_id == 10,
       "same-spin reduction did not retain the latest epoch");
 }
 
 // Verifies first ready group skips processing and the next marks start first.
 void verifyMeasurementOrder() {
   EpochCoordinatorState state;
-  ImuProcessor processor;
   MeasurementResult first = makeReadyMeasurement(0, 10.0, 10.1);
   require(
-      fast_lio::ros1::coordinateMeasurement(state, first, processor) ==
+      fast_lio::ros1::coordinateMeasurement(state, first) ==
           MeasurementAction::kSkipFirst,
       "first ready group was not skipped");
+  const EpochCoordinatorSnapshot first_snapshot = state.snapshot();
   require(
-      state.first_lidar_time_seconds.has_value() &&
-          *state.first_lidar_time_seconds == 10.0 &&
-          !state.first_measurement &&
-          !state.processor_received_group,
+      first_snapshot.first_lidar_time_seconds.has_value() &&
+          *first_snapshot.first_lidar_time_seconds == 10.0 &&
+          !first_snapshot.first_measurement &&
+          !first_snapshot.processor_received_group,
       "first ready group changed processor-start state");
-  require(
-      ImuProcessorInitializationTestAccess::snapshot(processor)
-              .first_lidar_time_seconds == 10.0,
-      "first ready group did not synchronize the processor reference");
 
   MeasurementResult second = makeReadyMeasurement(0, 10.2, 10.3);
   require(
-      fast_lio::ros1::coordinateMeasurement(state, second, processor) ==
+      fast_lio::ros1::coordinateMeasurement(state, second) ==
           MeasurementAction::kProcess,
       "second ready group was not selected for processing");
   require(
-      state.processor_received_group,
+      state.snapshot().processor_received_group,
       "processor receipt was not recorded before the call");
 }
 
 // Verifies a first-group skip does not close or reopen the self-sync window.
 void verifySelfSyncAfterFirstSkip() {
   EpochCoordinatorState state;
-  ImuProcessor processor;
   MeasurementResult first = makeReadyMeasurement(0, 15.0, 15.1);
   require(
-      fast_lio::ros1::coordinateMeasurement(state, first, processor) ==
+      fast_lio::ros1::coordinateMeasurement(state, first) ==
           MeasurementAction::kSkipFirst,
       "first group setup failed");
   fast_lio::ros1::recordFrontendPushResult(
@@ -269,37 +323,36 @@ void verifySelfSyncAfterFirstSkip() {
       fast_lio::ros1::coordinateAfterSpinOnce(state) ==
           SpinAction::kContinue,
       "self-sync after the skipped first group did not remain legal");
+  const EpochCoordinatorSnapshot snapshot = state.snapshot();
   require(
-      state.first_lidar_time_seconds == 15.0 &&
-          !state.first_measurement &&
-          !state.processor_received_group,
+      snapshot.first_lidar_time_seconds == 15.0 &&
+          !snapshot.first_measurement &&
+          !snapshot.processor_received_group,
       "startup self-sync reopened or changed the first-group branch");
 }
 
 // Verifies a same-epoch transport pause remains a non-mutating wait.
 void verifyNotReadyPause() {
   EpochCoordinatorState state;
-  ImuProcessor processor;
-  state.frontend_epoch_id = 4;
-  state.processor_received_group = true;
+  beginProcessing(state, 4, 10.0);
   const MeasurementResult not_ready{
       MeasurementStatus::kNotReady, 4, std::nullopt};
   require(
-      fast_lio::ros1::coordinateMeasurement(
-          state, not_ready, processor) ==
+      fast_lio::ros1::coordinateMeasurement(state, not_ready) ==
           MeasurementAction::kWait,
       "ordinary not-ready pause did not wait");
+  const EpochCoordinatorSnapshot snapshot = state.snapshot();
   require(
-      state.frontend_epoch_id == 4 &&
-          state.processor_received_group &&
-          !state.fault_latched,
+      snapshot.frontend_epoch_id == 4 &&
+          snapshot.processor_received_group &&
+          !snapshot.fault_latched,
       "ordinary not-ready pause changed coordinator state");
 }
 
 // Verifies initialization and valid completion have distinct downstream paths.
 void verifyProcessResults() {
   EpochCoordinatorState state;
-  state.processor_received_group = true;
+  beginProcessing(state, 0, 19.0);
   const MeasurementResult initializing =
       makeReadyMeasurement(0, 20.0, 20.1);
 
@@ -323,14 +376,24 @@ void verifyProcessResults() {
               ImuProcessStatus::kPropagatedToEnd, 20.3}) ==
           ProcessAction::kRunDownstream,
       "matching propagation completion blocked downstream");
-  require(state.propagation_completed, "propagation state was not retained");
+  require(
+      state.snapshot().propagation_completed,
+      "propagation state was not retained");
 }
 
 // Verifies a propagated runtime can never re-enter processor initialization.
 void verifyRuntimeInitializationLatchesFault() {
   EpochCoordinatorState state;
-  state.processor_received_group = true;
-  state.propagation_completed = true;
+  beginProcessing(state, 0, 24.0);
+  const MeasurementResult propagated =
+      makeReadyMeasurement(0, 24.8, 24.9);
+  require(
+      fast_lio::ros1::coordinateImuProcessResult(
+          state,
+          *propagated.measurement,
+          {ImuProcessStatus::kPropagatedToEnd, 24.9}) ==
+          ProcessAction::kRunDownstream,
+      "runtime initialization setup did not complete propagation");
   const MeasurementResult ready = makeReadyMeasurement(0, 25.0, 25.1);
   require(
       fast_lio::ros1::coordinateImuProcessResult(
@@ -348,8 +411,7 @@ void verifyInvalidProcessResults() {
       const ImuProcessResult& result,
       const std::string& label) {
     EpochCoordinatorState state;
-    ImuProcessor processor;
-    state.processor_received_group = true;
+    beginProcessing(state, 0, 29.0);
     MeasurementResult ready = makeReadyMeasurement(0, 30.0, 30.1);
     require(
         fast_lio::ros1::coordinateImuProcessResult(
@@ -358,8 +420,7 @@ void verifyInvalidProcessResults() {
         label + " did not latch X");
     MeasurementResult next = makeReadyMeasurement(0, 30.2, 30.3);
     require(
-        fast_lio::ros1::coordinateMeasurement(
-            state, next, processor) ==
+        fast_lio::ros1::coordinateMeasurement(state, next) ==
             MeasurementAction::kFaultLatched,
         label + " allowed another group fetch");
   };
@@ -390,20 +451,24 @@ void verifyInvalidProcessResults() {
 // Verifies a ready group from any other epoch is rejected before processing.
 void verifyGroupEpochMismatch() {
   EpochCoordinatorState state;
-  ImuProcessor processor;
-  state.frontend_epoch_id = 3;
+  setFrontendEpoch(state, 3);
   MeasurementResult ready = makeReadyMeasurement(2, 40.0, 40.1);
   require(
-      fast_lio::ros1::coordinateMeasurement(state, ready, processor) ==
+      fast_lio::ros1::coordinateMeasurement(state, ready) ==
           MeasurementAction::kFaultLatched,
       "group epoch mismatch did not latch X");
-  require(!state.processor_received_group, "mismatched group reached processor");
+  require(
+      !state.snapshot().processor_received_group,
+      "mismatched group reached processor");
 }
 
 }  // namespace
 
 // Runs the focused production seam tests in contract order.
 void runRos1FrontendCoordinatorTests() {
+  static_assert(!HasPublicFaultLatch<EpochCoordinatorState>::value);
+  static_assert(
+      !HasPublicPendingFrontendResult<EpochCoordinatorState>::value);
   verifyParameterMapping();
   verifyStartupSelfSync();
   verifyOtherStartupResetLatchesFault();

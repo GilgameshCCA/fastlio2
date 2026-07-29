@@ -150,10 +150,9 @@ void loadInputConfiguration(
       "input TSV is missing processor setup records");
 }
 
-// Loads first-scan timing and ordered processor-call descriptors.
+// Validates first-scan timing and loads ordered processor-call descriptors.
 std::vector<ProcessorCallDescriptor> loadStepCalls(
-    const std::string& case_name,
-    double& first_lidar_time_seconds) {
+    const std::string& case_name) {
   const FixtureRows rows =
       loadFixtureRows(case_name, "_steps.csv", ',', true);
   std::vector<ProcessorCallDescriptor> calls;
@@ -178,8 +177,7 @@ std::vector<ProcessorCallDescriptor> loadStepCalls(
               parseBool(fields[6], case_name, "first-scan ready"),
           case_name,
           "first-scan row changed");
-      first_lidar_time_seconds = parseDouble(
-          fields[14], case_name, "first LiDAR time");
+      (void)parseDouble(fields[14], case_name, "first LiDAR time");
       saw_first_scan = true;
     }
     if (!parseBool(fields[8], case_name, "processor called")) {

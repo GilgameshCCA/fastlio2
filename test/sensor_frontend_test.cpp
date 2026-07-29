@@ -53,6 +53,16 @@ SensorFrontendConfig makeValidConfig() {
   return SensorFrontendConfig{{false, 4, 0.01, 3}};
 }
 
+// Detects an accidental third state in the frontend measurement protocol.
+template <typename Status, typename = void>
+struct HasFaultEnumerator : std::false_type {};
+
+// Specializes when a public kFault enumerator is available.
+template <typename Status>
+struct HasFaultEnumerator<
+    Status,
+    std::void_t<decltype(Status::kFault)>> : std::true_type {};
+
 // Returns one finite source-clock IMU value with recognizable payload fields.
 ImuSample makeImu(double raw_timestamp_seconds) {
   return ImuSample{
@@ -118,6 +128,7 @@ void verifyPublicContract() {
       FrontendState (SensorFrontend::*)() const noexcept>);
   static_assert(!std::is_copy_constructible_v<SensorFrontend>);
   static_assert(!std::is_copy_assignable_v<SensorFrontend>);
+  static_assert(!HasFaultEnumerator<MeasurementStatus>::value);
 }
 
 // Verifies the confirmed time and capacity defaults.

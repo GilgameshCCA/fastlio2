@@ -901,8 +901,7 @@ int main(int argc, char** argv)
         const fast_lio::ros1::MeasurementAction measurement_action =
             fast_lio::ros1::coordinateMeasurement(
                 epoch_coordinator,
-                measurement_result,
-                imu_processor);
+                measurement_result);
         if (measurement_action ==
             fast_lio::ros1::MeasurementAction::kFaultLatched)
         {
@@ -924,7 +923,8 @@ int main(int argc, char** argv)
                 fast_lio::ros1::MeasurementAction::kSkipFirst)
             {
                 first_lidar_time =
-                    *epoch_coordinator.first_lidar_time_seconds;
+                    *epoch_coordinator.snapshot()
+                         .first_lidar_time_seconds;
                 continue;
             }
 

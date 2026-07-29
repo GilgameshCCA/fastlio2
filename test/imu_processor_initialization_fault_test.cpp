@@ -31,7 +31,6 @@ void requireFaultIsAtomic(
     const MeasurementGroup& faulty_group,
     const std::string& message) {
   ImuProcessor processor;
-  processor.setFirstLidarTime(0.75);
   ImuFilter filter;
   initializeDistinctFilter(filter);
   ImuFilter untouched_filter;
@@ -53,7 +52,6 @@ void requireFaultIsAtomic(
   requireOutputSentinel(output, message + " changed output");
 
   ImuProcessor reference_processor;
-  reference_processor.setFirstLidarTime(0.75);
   ImuFilter reference_filter;
   initializeDistinctFilter(reference_filter);
   ImuPointCloud reference_output;

@@ -31,7 +31,6 @@ void requireConfigurationFaultIsAtomic(
     ProcessorMutation restore,
     const std::string& message) {
   ImuProcessor processor;
-  processor.setFirstLidarTime(0.75);
   invalidate(processor);
   const auto processor_before = snapshotProcessor(processor);
   ImuFilter filter;
@@ -56,7 +55,6 @@ void requireConfigurationFaultIsAtomic(
 
   restore(processor);
   ImuProcessor reference_processor;
-  reference_processor.setFirstLidarTime(0.75);
   ImuFilter reference_filter;
   initializeDistinctFilter(reference_filter);
   ImuPointCloud reference_output;
@@ -149,15 +147,6 @@ void verifyConfigurationFaults() {
             Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity());
       },
       "non-finite extrinsic rotation");
-  requireConfigurationFaultIsAtomic(
-      [](ImuProcessor& processor) {
-        processor.setFirstLidarTime(
-            std::numeric_limits<double>::quiet_NaN());
-      },
-      [](ImuProcessor& processor) {
-        processor.setFirstLidarTime(0.75);
-      },
-      "non-finite first LiDAR time");
 }
 
 // Verifies one non-finite caller state leaves all other values untouched.

@@ -163,7 +163,7 @@ ImuProcessorFixture loadImuProcessorFixture(
   const core::test::FrontendFixture frontend =
       core::test::loadFrontendFixture(case_name);
   const std::vector<ProcessorCallDescriptor> descriptors =
-      loadStepCalls(case_name, fixture.first_lidar_time_seconds);
+      loadStepCalls(case_name);
   const SnapshotMap snapshots = loadFilterSnapshots(case_name);
   const SnapshotBuilder& startup =
       findSnapshot(snapshots, -1, -1, case_name);

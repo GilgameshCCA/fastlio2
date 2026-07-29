@@ -19,8 +19,8 @@ namespace ros1 {
  *   used by the frontend while preserving fixed core capacity defaults.
  * - recordFrontendPushResult() and recordAdapterRejection() only aggregate
  *   callback observations until coordinateAfterSpinOnce().
- * - coordinateMeasurement() owns the process-first group skip, synchronizes
- *   the processor reference time, and records receipt before kProcess.
+ * - coordinateMeasurement() owns the process-first group skip, retains its
+ *   node reference time, and records receipt before kProcess.
  * - coordinateImuProcessResult() distinguishes initialization from verified
  *   frame-end propagation and latches faults immediately.
  *
@@ -35,7 +35,7 @@ namespace ros1 {
  *   recordFrontendPushResult(state, frontend.pushImu(sample));
  *   if (coordinateAfterSpinOnce(state) == SpinAction::kContinue) {
  *     auto result = frontend.tryGetMeasurement();
- *     auto action = coordinateMeasurement(state, result, processor);
+ *     auto action = coordinateMeasurement(state, result);
  *   }
  *
  * This seam is internal and is not installed. It has no recovery/reset/C API,
@@ -66,14 +66,12 @@ enum class ProcessAction {
 };
 
 /**
- * Single-owner ROS 1 epoch coordination state.
+ * Read-only durable snapshot of ROS 1 epoch coordination.
  *
- * The first seven fields are durable main-loop state. Pending fields are an
- * aggregate of the current spinOnce() callbacks and are cleared only by
- * coordinateAfterSpinOnce(). Callers may inspect durable fields but must use
- * the production functions to record and reduce events.
+ * The snapshot never exposes callback aggregates and cannot mutate the owning
+ * coordinator. Callers obtain it only through EpochCoordinatorState::snapshot().
  */
-struct EpochCoordinatorState {
+struct EpochCoordinatorSnapshot {
   // Latest frontend epoch accepted by the main loop.
   std::uint64_t frontend_epoch_id = 0;
   // True until the single process-first ready group has been skipped.
@@ -88,19 +86,54 @@ struct EpochCoordinatorState {
   bool fault_latched = false;
   // Cumulative conversion-layer rejections not counted by SensorFrontend.
   std::uint64_t adapter_rejection_count = 0;
+};
 
-  // Whether this spin reported at least one frontend push result.
-  bool pending_frontend_result = false;
-  // Epoch carried by the latest push result in this spin.
-  std::uint64_t pending_latest_epoch_id = 0;
-  // At least one adapter or frontend input rejection occurred this spin.
-  bool pending_rejection = false;
-  // At least one complete LiDAR frame was evicted this spin.
-  bool pending_eviction = false;
-  // At least one self-synchronization F occurred this spin.
-  bool pending_self_sync_reset = false;
-  // At least one non-self-sync F occurred this spin.
-  bool pending_other_reset = false;
+/**
+ * Single-owner ROS 1 epoch coordination state.
+ *
+ * Durable and pending fields are private. Callback observations and main-loop
+ * transitions may be changed only by the production coordination functions;
+ * tests and the ROS node may inspect a value snapshot but cannot inject state.
+ */
+class EpochCoordinatorState {
+ public:
+  // Constructs the startup epoch with no pending observations.
+  EpochCoordinatorState() = default;
+
+  // Copies the durable main-loop state without exposing pending aggregates.
+  EpochCoordinatorSnapshot snapshot() const noexcept;
+
+ private:
+  friend void recordFrontendPushResult(
+      EpochCoordinatorState& state,
+      const core::PushResult& result);
+  friend void recordAdapterRejection(EpochCoordinatorState& state);
+  friend SpinAction coordinateAfterSpinOnce(EpochCoordinatorState& state);
+  friend MeasurementAction coordinateMeasurement(
+      EpochCoordinatorState& state,
+      const core::MeasurementResult& result);
+  friend ProcessAction coordinateImuProcessResult(
+      EpochCoordinatorState& state,
+      const core::MeasurementGroup& measurement,
+      const core::ImuProcessResult& result);
+
+  // Clears only the callback aggregate after one complete spin reduction.
+  void clearPendingEvents() noexcept;
+
+  std::uint64_t frontend_epoch_id_ = 0;
+  bool first_measurement_ = true;
+  std::optional<double> first_lidar_time_seconds_;
+  bool processor_received_group_ = false;
+  bool propagation_completed_ = false;
+  bool fault_latched_ = false;
+  std::uint64_t adapter_rejection_count_ = 0;
+
+  bool pending_frontend_result_ = false;
+  std::uint64_t pending_latest_epoch_id_ = 0;
+  bool pending_rejection_ = false;
+  bool pending_eviction_ = false;
+  bool pending_self_sync_reset_ = false;
+  bool pending_other_reset_ = false;
 };
 
 // Maps existing node values to frontend configuration and fixed capacities.
@@ -126,8 +159,7 @@ SpinAction coordinateAfterSpinOnce(EpochCoordinatorState& state);
 // Selects wait, process-first skip, processing, or terminal fault for a group.
 MeasurementAction coordinateMeasurement(
     EpochCoordinatorState& state,
-    const core::MeasurementResult& result,
-    core::ImuProcessor& processor);
+    const core::MeasurementResult& result);
 
 // Validates the processor result before any downstream early-return branch.
 ProcessAction coordinateImuProcessResult(

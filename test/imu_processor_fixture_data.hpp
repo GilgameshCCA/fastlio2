@@ -94,7 +94,6 @@ struct ImuProcessorFixture {
       process_noise_diagonal{};
   ImuFixtureFilterSnapshot initial_filter;
   ImuFixtureFilterSnapshot expected_startup_filter;
-  double first_lidar_time_seconds = 0.0;
   std::vector<ImuFixtureProcessorCall> calls;
 };
 

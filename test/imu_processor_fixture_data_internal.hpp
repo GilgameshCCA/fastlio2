@@ -162,10 +162,9 @@ void loadInputConfiguration(
     const std::string& case_name,
     ImuProcessorFixture& fixture);
 
-// Loads first-scan timing and ordered processor-call descriptors.
+// Validates first-scan timing and loads ordered processor-call descriptors.
 std::vector<ProcessorCallDescriptor> loadStepCalls(
-    const std::string& case_name,
-    double& first_lidar_time_seconds);
+    const std::string& case_name);
 
 // Loads every named state and all 529 covariance entries per snapshot.
 SnapshotMap loadFilterSnapshots(const std::string& case_name);
