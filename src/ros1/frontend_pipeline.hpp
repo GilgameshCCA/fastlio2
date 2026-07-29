@@ -3,6 +3,7 @@
 
 #include "fast_lio/core/sensor_frontend.hpp"
 #include "imu_processor.hpp"
+#include "mapping_engine.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -23,6 +24,8 @@ namespace ros1 {
  *   node reference time, and records receipt before kProcess.
  * - coordinateImuProcessResult() distinguishes initialization from verified
  *   frame-end propagation and latches faults immediately.
+ * - coordinateMappingResult() validates only mapping proof identity/epoch and
+ *   leaves exact processor end-time authority inside MappingEngine.
  *
  * A latched fault is terminal and forbids later measurement processing. The
  * only frontend epoch transition allowed before processor receipt is
@@ -116,6 +119,10 @@ class EpochCoordinatorState {
       EpochCoordinatorState& state,
       const core::MeasurementGroup& measurement,
       const core::ImuProcessResult& result);
+  friend ProcessAction coordinateMappingResult(
+      EpochCoordinatorState& state,
+      const core::MeasurementGroup& measurement,
+      const core::MappingResult& result);
 
   // Clears only the callback aggregate after one complete spin reduction.
   void clearPendingEvents() noexcept;
@@ -166,6 +173,12 @@ ProcessAction coordinateImuProcessResult(
     EpochCoordinatorState& state,
     const core::MeasurementGroup& measurement,
     const core::ImuProcessResult& result);
+
+// Validates mapping fault/initialization or proof identity without reprocessing.
+ProcessAction coordinateMappingResult(
+    EpochCoordinatorState& state,
+    const core::MeasurementGroup& measurement,
+    const core::MappingResult& result);
 
 }  // namespace ros1
 }  // namespace fast_lio

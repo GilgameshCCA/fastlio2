@@ -9,6 +9,8 @@ namespace {
 
 using fast_lio::core::ImuProcessResult;
 using fast_lio::core::ImuProcessStatus;
+using fast_lio::core::MappingFaultReason;
+using fast_lio::core::MappingProcessStatus;
 using fast_lio::core::MeasurementResult;
 using fast_lio::core::MeasurementStatus;
 using fast_lio::core::PushResult;
@@ -18,15 +20,18 @@ using fast_lio::ros1::MeasurementAction;
 using fast_lio::ros1::ProcessAction;
 using fast_lio::ros1::SpinAction;
 using fast_lio::ros1_combination_test::CombinationFixture;
+using fast_lio::ros1_combination_test::CoordinatedMappingResult;
 using fast_lio::ros1_combination_test::CoordinatedProcessResult;
 using fast_lio::ros1_combination_test::kFixedOffsetNanoseconds;
 using fast_lio::ros1_combination_test::kFrameStepNanoseconds;
 using fast_lio::ros1_combination_test::kGravityAcceleration;
+using fast_lio::ros1_combination_test::kMappingLidarSourcePoints;
 using fast_lio::ros1_combination_test::kNanosecondsPerSecond;
 using fast_lio::ros1_combination_test::kZeroAcceleration;
 using fast_lio::ros1_combination_test::makeFixedOffsetConfig;
 using fast_lio::ros1_combination_test::makeSelfSyncConfig;
 using fast_lio::ros1_combination_test::processReady;
+using fast_lio::ros1_combination_test::processMappingReady;
 using fast_lio::ros1_combination_test::pushFixedOffsetPair;
 using fast_lio::ros1_combination_test::require;
 using fast_lio::ros1_combination_test::startFixedOffsetProcessing;
@@ -105,6 +110,92 @@ void verifyCompleteProductionPath() {
           ProcessAction::kFaultLatched &&
           fixture.state().fault_latched,
       "missing propagation proof did not latch X");
+}
+
+// Covers the actual ROS adapters through a successful MappingEngine update.
+void verifyCompleteMappingEnginePath() {
+  CombinationFixture fixture(makeFixedOffsetConfig());
+  const std::int64_t base = 150 * kNanosecondsPerSecond;
+
+  pushFixedOffsetPair(
+      fixture,
+      base,
+      kGravityAcceleration,
+      kMappingLidarSourcePoints);
+  require(
+      fixture.finishSpin() == SpinAction::kContinue,
+      "mapping path first spin did not continue");
+  (void)takeReady(
+      fixture, MeasurementAction::kSkipFirst, "mapping path first frame");
+
+  for (int frame = 1; frame <= 10; ++frame) {
+    pushFixedOffsetPair(
+        fixture,
+        base + frame * kFrameStepNanoseconds,
+        kGravityAcceleration,
+        kMappingLidarSourcePoints);
+    require(
+        fixture.finishSpin() == SpinAction::kContinue,
+        "mapping path initialization spin did not continue");
+    MeasurementResult measurement = takeReady(
+        fixture,
+        MeasurementAction::kProcess,
+        "mapping path initialization frame");
+    const CoordinatedMappingResult processed =
+        processMappingReady(fixture, *measurement.measurement);
+    require(
+        processed.result.status == MappingProcessStatus::kInitializing &&
+            processed.result.fault == MappingFaultReason::kNone &&
+            processed.result.initialization_completed == (frame == 10) &&
+            processed.action == ProcessAction::kInitializingContinue,
+        "mapping path initialization result changed");
+  }
+
+  pushFixedOffsetPair(
+      fixture,
+      base + 11 * kFrameStepNanoseconds,
+      kGravityAcceleration,
+      kMappingLidarSourcePoints);
+  require(
+      fixture.finishSpin() == SpinAction::kContinue,
+      "mapping path map-build spin did not continue");
+  MeasurementResult map_group = takeReady(
+      fixture, MeasurementAction::kProcess, "mapping path map-build frame");
+  const CoordinatedMappingResult initialized =
+      processMappingReady(fixture, *map_group.measurement);
+  require(
+      initialized.result.status == MappingProcessStatus::kMapInitialized &&
+          initialized.result.propagation.has_value() &&
+          initialized.result.statistics.map_valid_point_count == 9 &&
+          !initialized.result.output_eligible &&
+          initialized.action == ProcessAction::kRunDownstream,
+      "ROS-to-MappingEngine map initialization changed");
+
+  pushFixedOffsetPair(
+      fixture,
+      base + 12 * kFrameStepNanoseconds,
+      kGravityAcceleration,
+      kMappingLidarSourcePoints);
+  require(
+      fixture.finishSpin() == SpinAction::kContinue,
+      "mapping path update spin did not continue");
+  MeasurementResult update_group = takeReady(
+      fixture, MeasurementAction::kProcess, "mapping path update frame");
+  const CoordinatedMappingResult updated =
+      processMappingReady(fixture, *update_group.measurement);
+  require(
+      updated.result.status == MappingProcessStatus::kUpdated &&
+          updated.result.fault == MappingFaultReason::kNone &&
+          updated.result.propagation.has_value() &&
+          updated.result.pre_update_state.has_value() &&
+          updated.result.post_update_state.has_value() &&
+          updated.result.output_eligible &&
+          updated.result.undistorted_world.size == 9 &&
+          updated.result.downsampled_world.size == 9 &&
+          updated.result.undistorted_imu_body.size == 9 &&
+          updated.action == ProcessAction::kRunDownstream &&
+          fixture.state().propagation_completed,
+      "complete ROS-to-MappingEngine update result changed");
 }
 
 // Verifies startup self-sync remains legal and permits later real processing.
@@ -386,10 +477,11 @@ void verifyMovedGroupProcessorFault() {
 
 }  // namespace
 
-// Runs the deterministic task-5.3 cases without entering downstream mapping.
+// Runs deterministic task-5.3 frontend and full mapping combinations.
 void runRos1FrontendCombinationTests() {
   fast_lio::ros1_combination_test::verifyNoProductionRecoverySurface();
   verifyCompleteProductionPath();
+  verifyCompleteMappingEnginePath();
   verifyStartupSelfSyncPath();
   verifyLidarCapacityCoordination();
   verifyImuCapacityCoordination();

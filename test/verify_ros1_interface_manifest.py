@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Validate the final phase-2 ROS 1 interface against its frozen baseline.
+"""Validate the phase-3 ROS 1 adapter against its frozen interface baseline.
 
 Public interface: run this script with ``--build-directory`` pointing at the
 Catkin package build directory. It keeps the task-1.5 canonical JSON immutable,
-extracts the final source-facing interface, and verifies Catkin's generated
-install plan. D2-4 changes only the internal time-domain evidence used for two
-preserved logs; D2-9 is the sole removed application interface. The additional
-frontend archive and four public headers are the reviewed task-2.2 build
-surface, not changes to the canonical ROS 1 manifest.
+extracts the final source-facing interface, verifies the phase-3 synchronous
+mapping adapter boundary, and checks Catkin's generated install plan. D2-4 and
+D2-9 remain the only phase-2 interface decisions. D3-11 deliberately changes
+only Odometry covariance timing from the previous successful frame to the
+current update; every other ROS 1 interface remains frozen.
 """
 
 import argparse
@@ -56,23 +56,14 @@ CURRENT_INSTALL_ENTRIES = {
     ("share/fast_lio", "DIRECTORY", "launch"),
     ("share/fast_lio", "DIRECTORY", "rviz_cfg"),
 }
-PRESERVED_PUBLISH_FUNCTIONS = (
-    "RGBpointBodyToWorld",
-    "RGBpointBodyLidarToIMU",
+PHASE3_PUBLISH_FUNCTIONS = (
     "publish_frame_world",
     "publish_frame_body",
-    "publish_effect_world",
-    "publish_map",
     "set_posestamp",
     "publish_odometry",
     "publish_path",
 )
-EXIT_PCD_CONDITION = "if (pcl_wait_save->size() > 0 && pcd_save_en)"
-LEGACY_COUNTER_FUNCTIONS = {
-    "publish_frame_world",
-    "publish_frame_body",
-}
-LEGACY_COUNTER_STEP = "publish_count-=PUBFRAME_PERIOD;"
+EXIT_PCD_CONDITION = "if (!pcl_wait_save->empty() && pcd_save_en)"
 
 
 def require(condition: bool, message: str) -> None:
@@ -202,22 +193,6 @@ def normalize_cpp(source: str) -> str:
     return re.sub(r"\s+", "", source)
 
 
-def normalize_published_interface(
-    source: str,
-    remove_legacy_counter: bool = False,
-) -> str:
-    """Normalize one function and only remove its reviewed baseline counter."""
-    normalized = normalize_cpp(source)
-    expected_count = 1 if remove_legacy_counter else 0
-    require(
-        normalized.count(LEGACY_COUNTER_STEP) == expected_count,
-        "legacy publish-counter allowance differs",
-    )
-    if remove_legacy_counter:
-        return normalized.replace(LEGACY_COUNTER_STEP, "", 1)
-    return normalized
-
-
 def extract_calls(source: str, pattern: str) -> List[str]:
     """Extract every balanced C++ call beginning with one regular expression."""
     calls: List[str] = []
@@ -233,10 +208,10 @@ def extract_calls(source: str, pattern: str) -> List[str]:
 def extract_function(source: str, name: str) -> str:
     """Extract the unique textual definition of one reviewed C++ function."""
     definitions: List[str] = []
-    for match in re.finditer(rf"\b{re.escape(name)}\b", source):
-        opening_parenthesis = source.find("(", match.end())
-        if opening_parenthesis < 0:
-            continue
+    pattern = rf"\b{re.escape(name)}\s*\("
+    for match in re.finditer(pattern, source):
+        opening_parenthesis = source.rfind(
+            "(", match.start(), match.end())
         closing_parenthesis = find_matching_delimiter(
             source, opening_parenthesis, "(", ")")
         opening_brace = closing_parenthesis + 1
@@ -402,52 +377,147 @@ def identifier_line_inventory(source: str, identifier: str) -> List[str]:
     ]
 
 
-def verify_node_output_contract(source: str, baseline: str) -> None:
-    """Lock path metadata, cloud conversions, and both binary PCD outputs."""
+def require_ordered_fragments(
+    source: str,
+    event: str,
+    fragments: Sequence[str],
+) -> None:
+    """Require source fragments to appear exactly once in reviewed order."""
+    positions: List[int] = []
+    for fragment in fragments:
+        require(
+            source.count(fragment) == 1,
+            f"{event} source evidence count differs: {fragment}",
+        )
+        positions.append(source.find(fragment))
+    require(positions == sorted(positions), f"{event} order differs")
+
+
+def verify_mapping_adapter_boundary(source: str) -> None:
+    """Keep all phase-3 algorithm ownership inside MappingEngine."""
+    normalized = normalize_cpp(source)
+    require_fragments(
+        normalized,
+        "phase-3 MappingEngine adapter",
+        (
+            "std::unique_ptr<fast_lio::core::MappingEngine>mapping_engine;",
+            "mapping_engine->process(measurement,first_lidar_time)",
+            "fast_lio::ros1::coordinateMappingResult(",
+        ),
+    )
+    forbidden_identifiers = (
+        "KD_TREE",
+        "ikdtree",
+        "ImuProcessor",
+        "ImuFilter",
+        "state_ikfom",
+        "h_share_model",
+        "lasermap_fov_segment",
+        "map_incremental",
+        "Nearest_Points",
+        "point_selected_surf",
+        "laserCloudOri",
+        "corr_normvect",
+    )
+    for identifier in forbidden_identifiers:
+        require(
+            re.search(rf"\b{re.escape(identifier)}\b", source) is None,
+            f"ROS adapter reintroduced mapping ownership: {identifier}",
+        )
+
+
+def verify_node_output_contract(source: str) -> None:
+    """Lock phase-3 path, cloud, covariance, TF, and binary PCD semantics."""
     require(
         not re.search(r"\b(?:publish_count|PUBFRAME_PERIOD)\b", source),
         "removed publish counter was reintroduced",
     )
-    for function_name in PRESERVED_PUBLISH_FUNCTIONS:
-        current_function = extract_function(source, function_name)
-        baseline_function = extract_function(baseline, function_name)
+    for function_name in PHASE3_PUBLISH_FUNCTIONS:
         require(
-            normalize_published_interface(current_function)
-            == normalize_published_interface(
-                baseline_function,
-                function_name in LEGACY_COUNTER_FUNCTIONS,
-            ),
-            f"published-data function differs: {function_name}",
+            extract_function(source, function_name),
+            f"missing phase-3 output function: {function_name}",
         )
 
-    current_globals = normalize_cpp(extract_region(
-        source, "nav_msgs::Path", "geometry_msgs::Quaternion"))
-    baseline_globals = normalize_cpp(extract_region(
-        baseline, "nav_msgs::Path", "geometry_msgs::Quaternion"))
-    require(
-        current_globals == baseline_globals
-        == "nav_msgs::Pathpath;nav_msgs::OdometryodomAftMapped;",
-        "published message default construction differs",
-    )
-
-    current_path = normalize_cpp(extract_region(
-        source, "path.header.stamp", "/*** variables definition ***/"))
-    baseline_path = normalize_cpp(extract_region(
-        baseline, "path.header.stamp", "/*** variables definition ***/"))
-    require(
-        current_path == baseline_path
-        == (
-            "path.header.stamp=ros::Time::now();"
-            'path.header.frame_id="camera_init";'
+    require_fragments(
+        normalize_cpp(source),
+        "published message initialization",
+        (
+            "nav_msgs::Pathpath;",
+            "nav_msgs::OdometryodomAftMapped;",
+            "path.header.stamp=ros::Time::now();",
+            'path.header.frame_id="camera_init";',
         ),
-        "/path main initialization block differs",
     )
-    for identifier in ("path", "odomAftMapped"):
-        require(
-            identifier_line_inventory(source, identifier)
-            == identifier_line_inventory(baseline, identifier),
-            f"{identifier} global use inventory differs",
-        )
+
+    odometry_function = normalize_cpp(
+        extract_function(source, "publish_odometry"))
+    require_fragments(
+        odometry_function,
+        "current-frame Odometry and TF",
+        (
+            'odomAftMapped.header.frame_id="camera_init";',
+            'odomAftMapped.child_frame_id="body";',
+            "result.current_odometry_covariance.size()",
+            "odomAftMapped.pose.covariance[index]="
+            "result.current_odometry_covariance[index];",
+            "pubOdomAftMapped.publish(odomAftMapped);",
+            '"camera_init","body"',
+        ),
+    )
+    quaternion_function = normalize_cpp(
+        extract_function(source, "stateQuaternion"))
+    require_fragments(
+        quaternion_function,
+        "exact IKFoM quaternion forwarding",
+        (
+            "state.orientation_quaternion[3],",
+            "state.orientation_quaternion[0],",
+            "state.orientation_quaternion[1],",
+            "state.orientation_quaternion[2]",
+        ),
+    )
+    require(
+        "rotationMatrix(" not in quaternion_function
+        and ".normalize(" not in quaternion_function,
+        "ROS adapter reconstructs or normalizes the copied IKFoM quaternion",
+    )
+    euler_function = normalize_cpp(
+        extract_function(source, "eulerDegrees"))
+    require_fragments(
+        euler_function,
+        "exact IKFoM Euler source",
+        (
+            "conststd::array<double,4>&quaternion",
+            "constdoublex=quaternion[0];",
+            "constdoublew=quaternion[3];",
+        ),
+    )
+    require(
+        "rotationMatrix(" not in euler_function
+        and "Eigen::Quaternion" not in euler_function,
+        "ROS adapter reconstructs a quaternion before legacy Euler conversion",
+    )
+    require_ordered_fragments(
+        odometry_function,
+        "D3-11 current covariance publication",
+        (
+            "odomAftMapped.pose.covariance[index]=",
+            "pubOdomAftMapped.publish(odomAftMapped);",
+            "broadcaster.sendTransform(",
+        ),
+    )
+
+    path_function = normalize_cpp(extract_function(source, "publish_path"))
+    require_fragments(
+        path_function,
+        "path publication",
+        (
+            'msg_body_pose.header.frame_id="camera_init";',
+            "if(path_frame_count%10==0)",
+            "path.poses.push_back(msg_body_pose);",
+            "pubPath.publish(path);",
+        ),
+    )
 
     world_function = extract_function(source, "publish_frame_world")
     normalized_world = normalize_cpp(world_function)
@@ -458,23 +528,33 @@ def verify_node_output_contract(source: str, baseline: str) -> None:
     )
     require_fragments(
         normalized_world,
-        "scans_N binary PCD",
+        "world cloud and scans_N binary PCD",
         (
-            "stringall_points_dir=runtime_paths.pcdFile("
-            '"scans_"+to_string(pcd_index)+".pcd");',
+            "dense_pub_en?result.undistorted_world:"
+            "result.downsampled_world;",
+            'message.header.frame_id="camera_init";',
+            "cloudFromView(result.undistorted_world);",
+            "conststd::stringall_points_dir=runtime_paths.pcdFile("
+            '"scans_"+std::to_string(pcd_index)+".pcd");',
             "if(pcd_writer.writeBinary("
             "all_points_dir,*pcl_wait_save)==0)",
         ),
     )
 
-    exit_block = extract_condition_with_block(source, EXIT_PCD_CONDITION)
-    baseline_exit_block = extract_condition_with_block(
-        baseline, EXIT_PCD_CONDITION)
-    normalized_exit = normalize_cpp(exit_block)
-    require(
-        normalized_exit == normalize_cpp(baseline_exit_block),
-        "exit scans.pcd save block differs",
+    body_function = normalize_cpp(
+        extract_function(source, "publish_frame_body"))
+    require_fragments(
+        body_function,
+        "body cloud publication",
+        (
+            "cloudFromView(result.undistorted_imu_body);",
+            'message.header.frame_id="body";',
+            "pubLaserCloudFullBody.publish(message);",
+        ),
     )
+
+    exit_block = extract_condition_with_block(source, EXIT_PCD_CONDITION)
+    normalized_exit = normalize_cpp(exit_block)
     require(
         normalized_exit.count("pcdFile(") == 1
         and normalized_exit.count(".writeBinary(") == 1,
@@ -485,10 +565,72 @@ def verify_node_output_contract(source: str, baseline: str) -> None:
         "exit binary scans.pcd",
         (
             EXIT_PCD_CONDITION.replace(" ", ""),
-            'stringfile_name=string("scans.pcd");',
-            "stringall_points_dir=runtime_paths->pcdFile(file_name);",
+            'conststd::stringfile_name="scans.pcd";',
+            "conststd::stringall_points_dir="
+            "runtime_paths->pcdFile(file_name);",
             "if(pcd_writer.writeBinary("
             "all_points_dir,*pcl_wait_save)==0)",
+        ),
+    )
+
+    copy_function = normalize_cpp(extract_function(source, "cloudFromView"))
+    require_fragments(
+        copy_function,
+        "synchronous point-view consumption",
+        (
+            "cloud.points.assign(view.begin(),view.end());",
+            "cloud.header.seq=view.metadata.sequence;",
+            "cloud.sensor_orientation_=Eigen::Quaternionf(",
+        ),
+    )
+
+
+def verify_phase3_output_order(source: str) -> None:
+    """Lock the selected D3-5/D3-9 successful and fault output order."""
+    main_function = normalize_cpp(extract_function(source, "main"))
+    require_ordered_fragments(
+        main_function,
+        "mapping coordination",
+        (
+            "mapping_engine->process(",
+            "fast_lio::ros1::coordinateMappingResult(",
+        ),
+    )
+    fault_block = normalize_cpp(extract_following_block(
+        main_function,
+        "process_action=="
+        "fast_lio::ros1::ProcessAction::kFaultLatched"))
+    require_ordered_fragments(
+        fault_block,
+        "D3-5 late-fault handling",
+        (
+            "publish_measurement_diagnostics(process_result);",
+            'ROS_FATAL("Mappingenginefaultlatched;restartrequired");',
+            "runtime_fault_latched=true;",
+            "break;",
+        ),
+    )
+    require(
+        "publish_odometry(" not in fault_block
+        and "writeStateLog(" not in fault_block
+        and "publish_frame_" not in fault_block,
+        "mapping fault branch emits successful-frame output",
+    )
+
+    success_start = main_function.find(
+        "constdoublerelative_time_seconds=")
+    require(success_start >= 0, "missing successful mapping output region")
+    success_region = main_function[success_start:]
+    require_ordered_fragments(
+        success_region,
+        "D3-9 successful-frame logical output",
+        (
+            "writeStateLog(fout_pre,",
+            "publish_measurement_diagnostics(process_result);",
+            "publish_odometry(",
+            "publish_path(",
+            "publish_frame_world(",
+            "publish_frame_body(",
         ),
     )
 
@@ -501,17 +643,9 @@ def verify_published_data_and_tf(
     source = (REPOSITORY / "src/laserMapping.cpp").read_text(
         encoding="utf-8")
     production = production_override or production_source_text()
-    baseline = read_git_file(
-        PHASE2_START_HEAD, "src/laserMapping.cpp").decode("utf-8")
-    verify_node_output_contract(source, baseline)
-
-    start_marker = "/******* Publish odometry *******/"
-    end_marker = "/*** Debug variables ***/"
-    require(
-        normalize_cpp(extract_region(source, start_marker, end_marker))
-        == normalize_cpp(extract_region(baseline, start_marker, end_marker)),
-        "publication activation block differs",
-    )
+    verify_mapping_adapter_boundary(source)
+    verify_node_output_contract(source)
+    verify_phase3_output_order(source)
     require(len(extract_calls(
         production, r"\.\s*sendTransform\b")) == 1,
             "dynamic transform count differs")
@@ -620,8 +754,8 @@ def verify_selected_logs(
         "lidar_imu_difference_over_10_seconds_without_self_sync",
         (
             "printf(",
-            '"IMU and LiDAR not Synced, IMU time: %lf, '
-            'lidar header time: %lf \\n"',
+            '"IMU and LiDAR not Synced, IMU time: %lf, "',
+            '"lidar header time: %lf \\n"',
         ),
     )
 

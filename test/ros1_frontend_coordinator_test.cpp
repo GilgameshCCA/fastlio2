@@ -20,6 +20,10 @@ using fast_lio::core::ImuProcessStatus;
 using fast_lio::core::MeasurementGroup;
 using fast_lio::core::MeasurementResult;
 using fast_lio::core::MeasurementStatus;
+using fast_lio::core::MappingFaultReason;
+using fast_lio::core::MappingProcessStatus;
+using fast_lio::core::MappingPropagationProof;
+using fast_lio::core::MappingResult;
 using fast_lio::core::PushResult;
 using fast_lio::core::PushStatus;
 using fast_lio::core::ResetReason;
@@ -381,6 +385,61 @@ void verifyProcessResults() {
       "propagation state was not retained");
 }
 
+// Verifies the ROS seam checks mapping proof identity but not processor math.
+void verifyMappingProcessResults() {
+  EpochCoordinatorState state;
+  beginProcessing(state, 7, 40.0);
+  const MeasurementResult initializing =
+      makeReadyMeasurement(7, 41.0, 41.1);
+  MappingResult initializing_result;
+  initializing_result.status =
+      MappingProcessStatus::kInitializing;
+  initializing_result.fault = MappingFaultReason::kNone;
+  initializing_result.initialization_completed = true;
+  require(
+      fast_lio::ros1::coordinateMappingResult(
+          state,
+          *initializing.measurement,
+          initializing_result) ==
+          ProcessAction::kInitializingContinue,
+      "legal mapping initialization did not continue");
+
+  const MeasurementResult propagated =
+      makeReadyMeasurement(7, 41.2, 41.3);
+  MappingResult propagated_result;
+  propagated_result.status =
+      MappingProcessStatus::kEmptyScan;
+  propagated_result.fault = MappingFaultReason::kNone;
+  propagated_result.propagation = MappingPropagationProof{
+      7, 41.2, 41.3, 999.0};
+  require(
+      fast_lio::ros1::coordinateMappingResult(
+          state,
+          *propagated.measurement,
+          propagated_result) ==
+              ProcessAction::kRunDownstream &&
+          state.snapshot().propagation_completed,
+      "mapping proof identity was rejected or end math was duplicated");
+
+  EpochCoordinatorState mismatch_state;
+  beginProcessing(mismatch_state, 7, 42.0);
+  const MeasurementResult mismatch =
+      makeReadyMeasurement(7, 43.0, 43.1);
+  MappingResult mismatch_result;
+  mismatch_result.status =
+      MappingProcessStatus::kMapInitializationDeferred;
+  mismatch_result.fault = MappingFaultReason::kNone;
+  mismatch_result.propagation = MappingPropagationProof{
+      8, 43.0, 43.1, 43.1};
+  require(
+      fast_lio::ros1::coordinateMappingResult(
+          mismatch_state,
+          *mismatch.measurement,
+          mismatch_result) ==
+          ProcessAction::kFaultLatched,
+      "mapping proof epoch mismatch did not latch X");
+}
+
 // Verifies a propagated runtime can never re-enter processor initialization.
 void verifyRuntimeInitializationLatchesFault() {
   EpochCoordinatorState state;
@@ -479,6 +538,7 @@ void runRos1FrontendCoordinatorTests() {
   verifySelfSyncAfterFirstSkip();
   verifyNotReadyPause();
   verifyProcessResults();
+  verifyMappingProcessResults();
   verifyRuntimeInitializationLatchesFault();
   verifyInvalidProcessResults();
   verifyGroupEpochMismatch();

@@ -15,8 +15,9 @@ namespace ros1_combination_test {
 /**
  * Shared test-only support for deterministic ROS 1 frontend combinations.
  *
- * CombinationFixture owns one production frontend/coordinator/processor/EKF
- * path. The helper functions construct only deterministic inputs and invoke
+ * CombinationFixture owns one production frontend/coordinator plus both the
+ * retained direct-processor test seam and the complete MappingEngine path.
+ * The helper functions construct only deterministic inputs and invoke
  * production decisions; they do not duplicate epoch rules, propagation-end
  * validation, mapping, publishing, or recovery behavior.
  *
@@ -32,6 +33,8 @@ inline constexpr std::int64_t kFrameStepNanoseconds = 7812500;
 inline constexpr std::int64_t kFixedOffsetNanoseconds = 125000000;
 // Placeholder plus one valid Livox point for the non-feature path.
 inline constexpr std::size_t kNormalLidarSourcePoints = 2;
+// Placeholder plus a nine-point plane for complete mapping combinations.
+inline constexpr std::size_t kMappingLidarSourcePoints = 10;
 // Fixed stationary acceleration used by successful processor paths.
 inline constexpr std::array<double, 3> kGravityAcceleration{
     0.0, 0.0, -9.81};
@@ -51,7 +54,7 @@ void require(bool condition, const std::string& message);
  */
 class CombinationFixture {
  public:
-  // Constructs a fresh frontend, coordinator, processor, EKF, and output.
+  // Constructs fresh frontend, coordinator, processor, and mapping owners.
   explicit CombinationFixture(core::SensorFrontendConfig config);
 
   // Adapts and records one valid Livox callback.
@@ -88,6 +91,15 @@ class CombinationFixture {
       const core::MeasurementGroup& measurement,
       const core::ImuProcessResult& result);
 
+  // Processes one group through the complete production MappingEngine.
+  core::MappingResult processMapping(
+      const core::MeasurementGroup& measurement);
+
+  // Coordinates one real or deliberately corrupted mapping-engine result.
+  ros1::ProcessAction coordinateMapping(
+      const core::MeasurementGroup& measurement,
+      const core::MappingResult& result);
+
   // Returns the exact production configuration used by this fixture.
   const core::SensorFrontendConfig& config() const;
 
@@ -107,6 +119,7 @@ class CombinationFixture {
   core::ImuProcessor processor_;
   core::ImuFilter filter_;
   core::ImuPointCloud output_;
+  core::MappingEngine mapping_engine_;
   std::size_t fetch_count_ = 0;
 };
 
@@ -114,6 +127,14 @@ class CombinationFixture {
 struct CoordinatedProcessResult {
   // Result returned by the real internal processor.
   core::ImuProcessResult result;
+  // Action returned by the production epoch coordinator.
+  ros1::ProcessAction action;
+};
+
+// Couples one real MappingEngine result with production coordination.
+struct CoordinatedMappingResult {
+  // Result returned by the complete synchronous mapping engine.
+  core::MappingResult result;
   // Action returned by the production epoch coordinator.
   ros1::ProcessAction action;
 };
@@ -126,6 +147,11 @@ core::MeasurementResult takeReady(
 
 // Runs the real processor and immediately applies production result handling.
 CoordinatedProcessResult processReady(
+    CombinationFixture& fixture,
+    const core::MeasurementGroup& measurement);
+
+// Runs MappingEngine and immediately applies production result handling.
+CoordinatedMappingResult processMappingReady(
     CombinationFixture& fixture,
     const core::MeasurementGroup& measurement);
 

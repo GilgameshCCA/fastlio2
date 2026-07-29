@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -20,16 +21,6 @@ MANIFEST_PATH = (
 )
 
 
-def sha256_file(path: Path) -> str:
-    """Return the lowercase SHA-256 digest for one file."""
-
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for block in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def require_ordered_fragments(text: str, fragments: list[str], label: str) -> None:
     """Require every literal fragment once in the declared source order."""
 
@@ -41,12 +32,34 @@ def require_ordered_fragments(text: str, fragments: list[str], label: str) -> No
         cursor = position + len(fragment)
 
 
-def validate_regions(manifest: dict[str, object]) -> None:
+def read_baseline_file(path: str, baseline: str) -> bytes:
+    """Read one guarded file from the frozen superproject/submodule commit."""
+
+    if path.startswith("include/ikd-Tree/"):
+        submodule_commit = subprocess.check_output(
+            ["git", "rev-parse", f"{baseline}:include/ikd-Tree"],
+            cwd=REPOSITORY_ROOT,
+            text=True,
+        ).strip()
+        relative = path.removeprefix("include/ikd-Tree/")
+        return subprocess.check_output(
+            ["git", "show", f"{submodule_commit}:{relative}"],
+            cwd=REPOSITORY_ROOT / "include/ikd-Tree",
+        )
+    return subprocess.check_output(
+        ["git", "show", f"{baseline}:{path}"],
+        cwd=REPOSITORY_ROOT,
+    )
+
+
+def validate_regions(
+    manifest: dict[str, object],
+    source_cache: dict[str, str],
+) -> None:
     """Validate that every migration region has a real range, owner, and cases."""
 
     for region in manifest["source_regions"]:
-        source = REPOSITORY_ROOT / region["path"]
-        line_count = len(source.read_text(encoding="utf-8").splitlines())
+        line_count = len(source_cache[region["path"]].splitlines())
         start = region["start_line"]
         end = region["end_line"]
         if start < 1 or end < start or end > line_count:
@@ -85,28 +98,32 @@ def main() -> int:
     """Load the manifest and enforce hashes, source guards, and mapping metadata."""
 
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-    if manifest["baseline_commit"] != "e780358802570641fdc8cfe1e3c03ad7e95429fe":
+    baseline = manifest["baseline_commit"]
+    if baseline != "e780358802570641fdc8cfe1e3c03ad7e95429fe":
         raise ValueError("unexpected phase-3 planning baseline")
 
     source_cache: dict[str, str] = {}
     for guarded in manifest["guarded_files"]:
-        path = REPOSITORY_ROOT / guarded["path"]
-        actual = sha256_file(path)
+        source_bytes = read_baseline_file(guarded["path"], baseline)
+        actual = hashlib.sha256(source_bytes).hexdigest()
         if actual != guarded["sha256"]:
             raise ValueError(
                 f"{guarded['path']}: SHA-256 {actual} != {guarded['sha256']}"
             )
-        source_cache[guarded["path"]] = path.read_text(encoding="utf-8")
+        source_cache[guarded["path"]] = source_bytes.decode("utf-8")
 
     for guard in manifest["source_guards"]:
         text = source_cache.get(guard["path"])
         if text is None:
-            text = (REPOSITORY_ROOT / guard["path"]).read_text(encoding="utf-8")
+            text = read_baseline_file(
+                guard["path"], baseline
+            ).decode("utf-8")
+            source_cache[guard["path"]] = text
         require_ordered_fragments(
             text, guard["ordered_fragments"], guard["path"]
         )
 
-    validate_regions(manifest)
+    validate_regions(manifest, source_cache)
     validate_global_inventory(manifest, source_cache["src/laserMapping.cpp"])
 
     if len(manifest["early_returns_and_breaks"]) != 6:
@@ -122,6 +139,13 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+    except (
+        OSError,
+        KeyError,
+        TypeError,
+        ValueError,
+        json.JSONDecodeError,
+        subprocess.CalledProcessError,
+    ) as error:
         print(f"legacy mapping source characterization failed: {error}", file=sys.stderr)
         sys.exit(1)

@@ -186,5 +186,48 @@ ProcessAction coordinateImuProcessResult(
   return ProcessAction::kFaultLatched;
 }
 
+// Accepts engine initialization or a proof belonging to the submitted group.
+ProcessAction coordinateMappingResult(
+    EpochCoordinatorState& state,
+    const core::MeasurementGroup& measurement,
+    const core::MappingResult& result) {
+  if (state.fault_latched_ ||
+      !state.processor_received_group_ ||
+      measurement.epoch_id != state.frontend_epoch_id_ ||
+      result.status == core::MappingProcessStatus::kFault) {
+    state.fault_latched_ = true;
+    return ProcessAction::kFaultLatched;
+  }
+  if (result.status == core::MappingProcessStatus::kInitializing) {
+    if (!state.propagation_completed_ &&
+        !result.propagation.has_value() &&
+        result.fault == core::MappingFaultReason::kNone) {
+      return ProcessAction::kInitializingContinue;
+    }
+    state.fault_latched_ = true;
+    return ProcessAction::kFaultLatched;
+  }
+  if (result.initialization_completed ||
+      result.fault != core::MappingFaultReason::kNone ||
+      !result.propagation.has_value()) {
+    state.fault_latched_ = true;
+    return ProcessAction::kFaultLatched;
+  }
+
+  const core::MappingPropagationProof& proof =
+      *result.propagation;
+  if (proof.epoch_id != measurement.epoch_id ||
+      proof.lidar_begin_time_seconds !=
+          measurement.lidar_begin_time_seconds ||
+      proof.lidar_end_time_seconds !=
+          measurement.lidar_end_time_seconds) {
+    state.fault_latched_ = true;
+    return ProcessAction::kFaultLatched;
+  }
+
+  state.propagation_completed_ = true;
+  return ProcessAction::kRunDownstream;
+}
+
 }  // namespace ros1
 }  // namespace fast_lio

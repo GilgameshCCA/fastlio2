@@ -14,12 +14,12 @@
 //
 // 1. Redistributions of source code must retain the above copyright notice,
 //    this list of conditions and the following disclaimer.
-// 2. Redistributions in binary form must reproduce the above copyright notice,
-//    this list of conditions and the following disclaimer in the documentation
-//    and/or other materials provided with the distribution.
+// 2. Redistributions in binary form must reproduce the above copyright
+//    notice, this list of conditions and the following disclaimer in the
+//    documentation and/or other materials provided with the distribution.
 // 3. Neither the name of the copyright holder nor the names of its
-//    contributors may be used to endorse or promote products derived from this
-//    software without specific prior written permission.
+//    contributors may be used to endorse or promote products derived from
+//    this software without specific prior written permission.
 //
 // THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
 // AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
@@ -32,1125 +32,991 @@
 // CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 // ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 // POSSIBILITY OF SUCH DAMAGE.
-#include <omp.h>
-#include <math.h>
+
+#include <csignal>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <fstream>
+#include <iomanip>
+#include <iostream>
 #include <memory>
 #include <stdexcept>
-#include <csignal>
-#include <unistd.h>
-#include <Python.h>
-#include <so3_math.h>
-#include <ros/ros.h>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include <Eigen/Core>
-#include "common_lib.h"
-#include "use-ikfom.hpp"
+#include <Eigen/Geometry>
+#include <livox_ros_driver/CustomMsg.h>
 #include <nav_msgs/Odometry.h>
 #include <nav_msgs/Path.h>
-#include <pcl_conversions/pcl_conversions.h>
-#include <pcl/point_cloud.h>
-#include <pcl/point_types.h>
-#include <pcl/filters/voxel_grid.h>
 #include <pcl/io/pcd_io.h>
+#include <pcl_conversions/pcl_conversions.h>
+#include <ros/ros.h>
 #include <sensor_msgs/Imu.h>
 #include <sensor_msgs/PointCloud2.h>
-#include <tf/transform_datatypes.h>
+#include <so3_math.h>
 #include <tf/transform_broadcaster.h>
-#include <livox_ros_driver/CustomMsg.h>
+#include <tf/transform_datatypes.h>
+
 #include "fast_lio/core/sensor_frontend.hpp"
-#include "core/imu_processor.hpp"
+#include "core/mapping_engine.hpp"
 #include "ros1/frontend_pipeline.hpp"
 #include "ros1/imu_message_adapter.hpp"
 #include "ros1/mid360_message_adapter.hpp"
 #include "ros1/runtime_paths.hpp"
-#include <ikd-Tree/ikd_Tree.h>
 
-#define INIT_TIME           (0.1)
-#define LASER_POINT_COV     (0.001)
-#define MAXN                (720000)
+#define MAXN (720000)
 
-/*** Time Log Variables ***/
-double kdtree_incremental_time = 0.0, kdtree_search_time = 0.0, kdtree_delete_time = 0.0;
-double T1[MAXN], s_plot[MAXN], s_plot2[MAXN], s_plot3[MAXN], s_plot4[MAXN], s_plot5[MAXN], s_plot6[MAXN], s_plot7[MAXN], s_plot8[MAXN], s_plot9[MAXN], s_plot10[MAXN], s_plot11[MAXN];
-double match_time = 0, solve_time = 0, solve_const_H_time = 0;
-int    kdtree_size_st = 0, kdtree_size_end = 0, add_point_size = 0, kdtree_delete_counter = 0;
-bool   runtime_pos_log = false, pcd_save_en = false, time_sync_en = false, extrinsic_est_en = true, path_en = true;
-/**************************/
+namespace {
 
-float res_last[100000] = {0.0};
-float DET_RANGE = 300.0f;
-const float MOV_THRESHOLD = 1.5f;
+using Point = fast_lio::core::MappingPointCloudView::Point;
+using PointCloud = pcl::PointCloud<Point>;
+using StateSnapshot = fast_lio::core::MappingStateSnapshot;
+using std::string;
+using std::vector;
+
+// Existing ROS/output configuration retained by the adapter.
+bool runtime_pos_log = false;
+bool pcd_save_en = false;
+bool time_sync_en = false;
+bool extrinsic_est_en = true;
+bool path_en = true;
+bool scan_pub_en = false;
+bool dense_pub_en = false;
+bool scan_body_pub_en = false;
+bool flg_exit = false;
 double time_diff_lidar_to_imu = 0.0;
+int pcd_save_interval = -1;
+int pcd_index = 0;
+std::string map_file_path;
+std::string lid_topic;
+std::string imu_topic;
+std::vector<double> extrinT(3, 0.0);
+std::vector<double> extrinR(9, 0.0);
 
-string map_file_path, lid_topic, imu_topic;
+// D3-7 preserves the existing process-lifetime timing history and PCD buffer.
+double T1[MAXN];
+double s_plot[MAXN];
+double s_plot2[MAXN];
+double s_plot3[MAXN];
+double s_plot4[MAXN];
+double s_plot5[MAXN];
+double s_plot6[MAXN];
+double s_plot7[MAXN];
+double s_plot8[MAXN];
+double s_plot9[MAXN];
+double s_plot10[MAXN];
+double s_plot11[MAXN];
+int time_log_counter = 0;
+PointCloud::Ptr pcl_wait_save(new PointCloud());
 
-double res_mean_last = 0.05, total_residual = 0.0;
-double gyr_cov = 0.1, acc_cov = 0.1, b_gyr_cov = 0.0001, b_acc_cov = 0.0001;
-double filter_size_corner_min = 0, filter_size_surf_min = 0, filter_size_map_min = 0, fov_deg = 0;
-double cube_len = 0, HALF_FOV_COS = 0, FOV_DEG = 0, total_distance = 0, lidar_end_time = 0, first_lidar_time = 0.0, current_lidar_begin_time = 0.0;
-int    effct_feat_num = 0, time_log_counter = 0;
-int    iterCount = 0, feats_down_size = 0, NUM_MAX_ITERATIONS = 0, laserCloudValidNum = 0, pcd_save_interval = -1, pcd_index = 0;
-bool   point_selected_surf[100000] = {0};
-bool   flg_exit = false, flg_EKF_inited;
-bool   scan_pub_en = false, dense_pub_en = false, scan_body_pub_en = false;
-
-vector<vector<int>>  pointSearchInd_surf; 
-vector<BoxPointType> cub_needrm;
-vector<PointVector>  Nearest_Points; 
-vector<double>       extrinT(3, 0.0);
-vector<double>       extrinR(9, 0.0);
-
-PointCloudXYZI::Ptr featsFromMap(new PointCloudXYZI());
-PointCloudXYZI::Ptr feats_undistort(new PointCloudXYZI());
-PointCloudXYZI::Ptr feats_down_body(new PointCloudXYZI());
-PointCloudXYZI::Ptr feats_down_world(new PointCloudXYZI());
-PointCloudXYZI::Ptr normvec(new PointCloudXYZI(100000, 1));
-PointCloudXYZI::Ptr laserCloudOri(new PointCloudXYZI(100000, 1));
-PointCloudXYZI::Ptr corr_normvect(new PointCloudXYZI(100000, 1));
-PointCloudXYZI::Ptr _featsArray;
-
-pcl::VoxelGrid<PointType> downSizeFilterSurf;
-pcl::VoxelGrid<PointType> downSizeFilterMap;
-
-KD_TREE<PointType> ikdtree;
-
-V3F XAxisPoint_body(LIDAR_SP_LEN, 0.0, 0.0);
-V3F XAxisPoint_world(LIDAR_SP_LEN, 0.0, 0.0);
-V3D euler_cur;
-V3D position_last(Zero3d);
-V3D Lidar_T_wrt_IMU(Zero3d);
-M3D Lidar_R_wrt_IMU(Eye3d);
-
-/*** EKF inputs and output ***/
-esekfom::esekf<state_ikfom, 12, input_ikfom> kf;
-state_ikfom state_point;
-vect3 pos_lid;
-
+// ROS-owned state; mapping algorithm state is exclusively in MappingEngine.
 nav_msgs::Path path;
 nav_msgs::Odometry odomAftMapped;
-geometry_msgs::Quaternion geoQuat;
 geometry_msgs::PoseStamped msg_body_pose;
-
 std::unique_ptr<fast_lio::core::SensorFrontend> p_sensor_frontend;
 fast_lio::ros1::EpochCoordinatorState epoch_coordinator;
 
-void SigHandle(int sig)
-{
-    flg_exit = true;
-    ROS_WARN("catch sig %d", sig);
+// Handles the existing process-exit signal without touching core state.
+void SigHandle(int sig) {
+  flg_exit = true;
+  ROS_WARN("catch sig %d", sig);
 }
 
-inline void dump_lio_state_to_log(FILE *fp)  
-{
-    V3D rot_ang(Log(state_point.rot.toRotationMatrix()));
-    fprintf(fp, "%lf ", current_lidar_begin_time - first_lidar_time);
-    fprintf(fp, "%lf %lf %lf ", rot_ang(0), rot_ang(1), rot_ang(2));                   // Angle
-    fprintf(fp, "%lf %lf %lf ", state_point.pos(0), state_point.pos(1), state_point.pos(2)); // Pos  
-    fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);                                        // omega  
-    fprintf(fp, "%lf %lf %lf ", state_point.vel(0), state_point.vel(1), state_point.vel(2)); // Vel  
-    fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);                                        // Acc  
-    fprintf(fp, "%lf %lf %lf ", state_point.bg(0), state_point.bg(1), state_point.bg(2));    // Bias_g  
-    fprintf(fp, "%lf %lf %lf ", state_point.ba(0), state_point.ba(1), state_point.ba(2));    // Bias_a  
-    fprintf(fp, "%lf %lf %lf ", state_point.grav[0], state_point.grav[1], state_point.grav[2]); // Bias_a  
-    fprintf(fp, "\r\n");  
-    fflush(fp);
+// Converts one row-major fixed rotation into an Eigen matrix.
+Eigen::Matrix3d rotationMatrix(
+    const std::array<double, 9>& values) {
+  Eigen::Matrix3d result;
+  result <<
+      values[0], values[1], values[2],
+      values[3], values[4], values[5],
+      values[6], values[7], values[8];
+  return result;
 }
 
-void pointBodyToWorld_ikfom(PointType const * const pi, PointType * const po, state_ikfom &s)
-{
-    V3D p_body(pi->x, pi->y, pi->z);
-    V3D p_global(s.rot * (s.offset_R_L_I*p_body + s.offset_T_L_I) + s.pos);
+// Reproduces legacy SO3ToEuler from exact x/y/z/w coefficients.
+std::array<double, 3> eulerDegrees(
+    const std::array<double, 4>& quaternion) {
+  const double x = quaternion[0];
+  const double y = quaternion[1];
+  const double z = quaternion[2];
+  const double w = quaternion[3];
+  const double sqw = w * w;
+  const double sqx = x * x;
+  const double sqy = y * y;
+  const double sqz = z * z;
+  const double unit = sqx + sqy + sqz + sqw;
+  const double test = w * y - z * x;
 
-    po->x = p_global(0);
-    po->y = p_global(1);
-    po->z = p_global(2);
-    po->intensity = pi->intensity;
+  Eigen::Vector3d angles;
+  if (test > 0.49999 * unit) {
+    angles << 2.0 * std::atan2(x, w), M_PI / 2.0, 0.0;
+  } else if (test < -0.49999 * unit) {
+    angles << -2.0 * std::atan2(x, w), -M_PI / 2.0, 0.0;
+  } else {
+    angles <<
+        std::atan2(
+            2.0 * x * w + 2.0 * y * z,
+            -sqx - sqy + sqz + sqw),
+        std::asin(2.0 * test / unit),
+        std::atan2(
+            2.0 * z * w + 2.0 * y * x,
+            sqx - sqy - sqz + sqw);
+  }
+  return {
+      angles.x() * 57.3,
+      angles.y() * 57.3,
+      angles.z() * 57.3};
 }
 
-
-void pointBodyToWorld(PointType const * const pi, PointType * const po)
-{
-    V3D p_body(pi->x, pi->y, pi->z);
-    V3D p_global(state_point.rot * (state_point.offset_R_L_I*p_body + state_point.offset_T_L_I) + state_point.pos);
-
-    po->x = p_global(0);
-    po->y = p_global(1);
-    po->z = p_global(2);
-    po->intensity = pi->intensity;
+// Returns the exact IKFoM orientation coefficients copied by the core.
+Eigen::Quaterniond stateQuaternion(const StateSnapshot& state) {
+  return Eigen::Quaterniond(
+      state.orientation_quaternion[3],
+      state.orientation_quaternion[0],
+      state.orientation_quaternion[1],
+      state.orientation_quaternion[2]);
 }
 
-template<typename T>
-void pointBodyToWorld(const Matrix<T, 3, 1> &pi, Matrix<T, 3, 1> &po)
-{
-    V3D p_body(pi[0], pi[1], pi[2]);
-    V3D p_global(state_point.rot * (state_point.offset_R_L_I*p_body + state_point.offset_T_L_I) + state_point.pos);
-
-    po[0] = p_global(0);
-    po[1] = p_global(1);
-    po[2] = p_global(2);
+// Writes one three-component fixed value in the legacy stream layout.
+void writeVector(
+    std::ostream& output,
+    const std::array<double, 3>& values) {
+  output << values[0] << " " << values[1] << " " << values[2];
 }
 
-void RGBpointBodyToWorld(PointType const * const pi, PointType * const po)
-{
-    V3D p_body(pi->x, pi->y, pi->z);
-    V3D p_global(state_point.rot * (state_point.offset_R_L_I*p_body + state_point.offset_T_L_I) + state_point.pos);
-
-    po->x = p_global(0);
-    po->y = p_global(1);
-    po->z = p_global(2);
-    po->intensity = pi->intensity;
+// Writes one pre/post state line while preserving the existing field order.
+void writeStateLog(
+    std::ofstream& output,
+    double relative_time_seconds,
+    const StateSnapshot& state,
+    const std::array<double, 3>& body_euler,
+    std::size_t point_count,
+    bool include_point_count) {
+  output << std::setw(20) << relative_time_seconds << " ";
+  writeVector(output, body_euler);
+  output << " ";
+  writeVector(output, state.position);
+  output << " ";
+  writeVector(
+      output,
+      eulerDegrees(state.extrinsic_orientation_quaternion));
+  output << " ";
+  writeVector(output, state.extrinsic_translation);
+  output << " ";
+  writeVector(output, state.velocity);
+  output << " ";
+  writeVector(output, state.gyroscope_bias);
+  output << " ";
+  writeVector(output, state.accelerometer_bias);
+  output << " ";
+  writeVector(output, state.gravity);
+  if (include_point_count) {
+    output << " " << point_count;
+  }
+  output << std::endl;
 }
 
-void RGBpointBodyLidarToIMU(PointType const * const pi, PointType * const po)
-{
-    V3D p_body_lidar(pi->x, pi->y, pi->z);
-    V3D p_body_imu(state_point.offset_R_L_I*p_body_lidar + state_point.offset_T_L_I);
-
-    po->x = p_body_imu(0);
-    po->y = p_body_imu(1);
-    po->z = p_body_imu(2);
-    po->intensity = pi->intensity;
+// Appends the existing plain-text pose record from an immutable state value.
+void dump_lio_state_to_log(
+    FILE* fp,
+    double relative_time_seconds,
+    const StateSnapshot& state) {
+  if (fp == nullptr) {
+    return;
+  }
+  const Eigen::Vector3d rotation_log = Log(rotationMatrix(state.rotation));
+  std::fprintf(fp, "%lf ", relative_time_seconds);
+  std::fprintf(
+      fp,
+      "%lf %lf %lf ",
+      rotation_log(0),
+      rotation_log(1),
+      rotation_log(2));
+  std::fprintf(
+      fp,
+      "%lf %lf %lf ",
+      state.position[0],
+      state.position[1],
+      state.position[2]);
+  std::fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);
+  std::fprintf(
+      fp,
+      "%lf %lf %lf ",
+      state.velocity[0],
+      state.velocity[1],
+      state.velocity[2]);
+  std::fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);
+  std::fprintf(
+      fp,
+      "%lf %lf %lf ",
+      state.gyroscope_bias[0],
+      state.gyroscope_bias[1],
+      state.gyroscope_bias[2]);
+  std::fprintf(
+      fp,
+      "%lf %lf %lf ",
+      state.accelerometer_bias[0],
+      state.accelerometer_bias[1],
+      state.accelerometer_bias[2]);
+  std::fprintf(
+      fp,
+      "%lf %lf %lf ",
+      state.gravity[0],
+      state.gravity[1],
+      state.gravity[2]);
+  std::fprintf(fp, "\r\n");
+  std::fflush(fp);
 }
 
-void points_cache_collect()
-{
-    PointVector points_history;
-    ikdtree.acquire_removed_points(points_history);
-    // for (int i = 0; i < points_history.size(); i++) _featsArray->push_back(points_history[i]);
-}
-
-BoxPointType LocalMap_Points;
-bool Localmap_Initialized = false;
-void lasermap_fov_segment()
-{
-    cub_needrm.clear();
-    kdtree_delete_counter = 0;
-    kdtree_delete_time = 0.0;    
-    pointBodyToWorld(XAxisPoint_body, XAxisPoint_world);
-    V3D pos_LiD = pos_lid;
-    if (!Localmap_Initialized){
-        for (int i = 0; i < 3; i++){
-            LocalMap_Points.vertex_min[i] = pos_LiD(i) - cube_len / 2.0;
-            LocalMap_Points.vertex_max[i] = pos_LiD(i) + cube_len / 2.0;
-        }
-        Localmap_Initialized = true;
-        return;
-    }
-    float dist_to_map_edge[3][2];
-    bool need_move = false;
-    for (int i = 0; i < 3; i++){
-        dist_to_map_edge[i][0] = fabs(pos_LiD(i) - LocalMap_Points.vertex_min[i]);
-        dist_to_map_edge[i][1] = fabs(pos_LiD(i) - LocalMap_Points.vertex_max[i]);
-        if (dist_to_map_edge[i][0] <= MOV_THRESHOLD * DET_RANGE || dist_to_map_edge[i][1] <= MOV_THRESHOLD * DET_RANGE) need_move = true;
-    }
-    if (!need_move) return;
-    BoxPointType New_LocalMap_Points, tmp_boxpoints;
-    New_LocalMap_Points = LocalMap_Points;
-    float mov_dist = max((cube_len - 2.0 * MOV_THRESHOLD * DET_RANGE) * 0.5 * 0.9, double(DET_RANGE * (MOV_THRESHOLD -1)));
-    for (int i = 0; i < 3; i++){
-        tmp_boxpoints = LocalMap_Points;
-        if (dist_to_map_edge[i][0] <= MOV_THRESHOLD * DET_RANGE){
-            New_LocalMap_Points.vertex_max[i] -= mov_dist;
-            New_LocalMap_Points.vertex_min[i] -= mov_dist;
-            tmp_boxpoints.vertex_min[i] = LocalMap_Points.vertex_max[i] - mov_dist;
-            cub_needrm.push_back(tmp_boxpoints);
-        } else if (dist_to_map_edge[i][1] <= MOV_THRESHOLD * DET_RANGE){
-            New_LocalMap_Points.vertex_max[i] += mov_dist;
-            New_LocalMap_Points.vertex_min[i] += mov_dist;
-            tmp_boxpoints.vertex_max[i] = LocalMap_Points.vertex_min[i] + mov_dist;
-            cub_needrm.push_back(tmp_boxpoints);
-        }
-    }
-    LocalMap_Points = New_LocalMap_Points;
-
-    points_cache_collect();
-    double delete_begin = omp_get_wtime();
-    if(cub_needrm.size() > 0) kdtree_delete_counter = ikdtree.Delete_Point_Boxes(cub_needrm);
-    kdtree_delete_time = omp_get_wtime() - delete_begin;
+// Copies one short-lived engine point view into ROS/PCL-owned storage.
+PointCloud cloudFromView(
+    const fast_lio::core::MappingPointCloudView& view) {
+  PointCloud cloud;
+  if (!view.empty()) {
+    cloud.points.assign(view.begin(), view.end());
+  }
+  cloud.header.seq = view.metadata.sequence;
+  cloud.header.stamp = view.metadata.stamp;
+  cloud.header.frame_id = view.metadata.frame_id;
+  cloud.width = view.metadata.width;
+  cloud.height = view.metadata.height;
+  cloud.is_dense = view.metadata.is_dense;
+  for (std::size_t index = 0; index < 4; ++index) {
+    cloud.sensor_origin_[static_cast<Eigen::Index>(index)] =
+        view.metadata.sensor_origin[index];
+  }
+  cloud.sensor_orientation_ = Eigen::Quaternionf(
+      view.metadata.sensor_orientation[3],
+      view.metadata.sensor_orientation[0],
+      view.metadata.sensor_orientation[1],
+      view.metadata.sensor_orientation[2]);
+  return cloud;
 }
 
 // Maps one LiDAR frontend result to the existing ROS/stdout diagnostics.
-void log_lidar_push_result(const fast_lio::core::PushResult &result)
-{
-    if (result.status == fast_lio::core::PushStatus::kRejected)
-    {
-        ROS_ERROR("Dropping rejected LiDAR frame");
-    }
-    else if (result.status ==
-             fast_lio::core::PushStatus::kAcceptedWithLidarEviction)
-    {
-        ROS_WARN("LiDAR capacity evicted an oldest queued frame");
-    }
-    if (result.sensor_time_difference_warning.has_value())
-    {
-        const auto &warning = *result.sensor_time_difference_warning;
-        printf(
-            "IMU and LiDAR not Synced, IMU time: %lf, lidar header time: %lf \n",
-            warning.latest_corrected_imu_time_seconds,
-            warning.lidar_raw_time_seconds);
-    }
-    if (!result.reset_reason.has_value())
-    {
-        return;
-    }
-    if (*result.reset_reason ==
-        fast_lio::core::ResetReason::kLidarRawTimeRollback)
-    {
-        ROS_ERROR("lidar loop back, start new frontend epoch");
-    }
-    else if (*result.reset_reason ==
-             fast_lio::core::ResetReason::kSelfSyncEstablished)
-    {
-        printf("Self sync IMU and LiDAR established a new frontend epoch\n");
-    }
+void log_lidar_push_result(
+    const fast_lio::core::PushResult& result) {
+  if (result.status == fast_lio::core::PushStatus::kRejected) {
+    ROS_ERROR("Dropping rejected LiDAR frame");
+  } else if (
+      result.status ==
+      fast_lio::core::PushStatus::kAcceptedWithLidarEviction) {
+    ROS_WARN("LiDAR capacity evicted an oldest queued frame");
+  }
+  if (result.sensor_time_difference_warning.has_value()) {
+    const auto& warning = *result.sensor_time_difference_warning;
+    std::printf(
+        "IMU and LiDAR not Synced, IMU time: %lf, "
+        "lidar header time: %lf \n",
+        warning.latest_corrected_imu_time_seconds,
+        warning.lidar_raw_time_seconds);
+  }
+  if (!result.reset_reason.has_value()) {
+    return;
+  }
+  if (*result.reset_reason ==
+      fast_lio::core::ResetReason::kLidarRawTimeRollback) {
+    ROS_ERROR("lidar loop back, start new frontend epoch");
+  } else if (
+      *result.reset_reason ==
+      fast_lio::core::ResetReason::kSelfSyncEstablished) {
+    std::printf(
+        "Self sync IMU and LiDAR established a new frontend epoch\n");
+  }
 }
 
 // Maps one IMU frontend result to the existing ROS diagnostics.
-void log_imu_push_result(const fast_lio::core::PushResult &result)
-{
-    if (result.status == fast_lio::core::PushStatus::kRejected)
-    {
-        ROS_WARN("Dropping rejected IMU sample");
-    }
-    if (!result.reset_reason.has_value())
-    {
-        return;
-    }
-    switch (*result.reset_reason)
-    {
-        case fast_lio::core::ResetReason::kImuRawTimeRollback:
-            ROS_WARN("imu loop back, start new frontend epoch");
-            break;
-        case fast_lio::core::ResetReason::kImuRawTimeGap:
-            ROS_WARN("IMU raw-time gap started a new frontend epoch");
-            break;
-        case fast_lio::core::ResetReason::kImuCapacity:
-            ROS_WARN("IMU capacity started a new frontend epoch");
-            break;
-        default:
-            break;
-    }
+void log_imu_push_result(
+    const fast_lio::core::PushResult& result) {
+  if (result.status == fast_lio::core::PushStatus::kRejected) {
+    ROS_WARN("Dropping rejected IMU sample");
+  }
+  if (!result.reset_reason.has_value()) {
+    return;
+  }
+  switch (*result.reset_reason) {
+    case fast_lio::core::ResetReason::kImuRawTimeRollback:
+      ROS_WARN("imu loop back, start new frontend epoch");
+      break;
+    case fast_lio::core::ResetReason::kImuRawTimeGap:
+      ROS_WARN("IMU raw-time gap started a new frontend epoch");
+      break;
+    case fast_lio::core::ResetReason::kImuCapacity:
+      ROS_WARN("IMU capacity started a new frontend epoch");
+      break;
+    default:
+      break;
+  }
 }
 
 // Converts and queues one LiDAR frame; coordination remains in the main loop.
-void livox_pcl_cbk(const livox_ros_driver::CustomMsg::ConstPtr &msg)
-{
-    fast_lio::core::Mid360Frame frame;
-    if (!fast_lio::ros1::convertMid360Message(*msg, frame))
-    {
-        fast_lio::ros1::recordAdapterRejection(epoch_coordinator);
-        return;
-    }
-
-    fast_lio::core::PushResult result =
-        p_sensor_frontend->pushLidar(std::move(frame));
-    fast_lio::ros1::recordFrontendPushResult(epoch_coordinator, result);
-    log_lidar_push_result(result);
+void livox_pcl_cbk(
+    const livox_ros_driver::CustomMsg::ConstPtr& msg) {
+  fast_lio::core::Mid360Frame frame;
+  if (!fast_lio::ros1::convertMid360Message(*msg, frame)) {
+    fast_lio::ros1::recordAdapterRejection(epoch_coordinator);
+    return;
+  }
+  const fast_lio::core::PushResult result =
+      p_sensor_frontend->pushLidar(std::move(frame));
+  fast_lio::ros1::recordFrontendPushResult(
+      epoch_coordinator, result);
+  log_lidar_push_result(result);
 }
 
 // Converts and queues one IMU value; time correction remains in the frontend.
-void imu_cbk(const sensor_msgs::Imu::ConstPtr &msg_in)
-{
-    fast_lio::core::ImuSample sample{};
-    if (!fast_lio::ros1::convertImuMessage(*msg_in, sample))
-    {
-        fast_lio::ros1::recordAdapterRejection(epoch_coordinator);
-        ROS_WARN("Dropping non-finite IMU message");
-        return;
-    }
-
-    const fast_lio::core::PushResult result =
-        p_sensor_frontend->pushImu(sample);
-    fast_lio::ros1::recordFrontendPushResult(epoch_coordinator, result);
-    log_imu_push_result(result);
+void imu_cbk(const sensor_msgs::Imu::ConstPtr& msg_in) {
+  fast_lio::core::ImuSample sample{};
+  if (!fast_lio::ros1::convertImuMessage(*msg_in, sample)) {
+    fast_lio::ros1::recordAdapterRejection(epoch_coordinator);
+    ROS_WARN("Dropping non-finite IMU message");
+    return;
+  }
+  const fast_lio::core::PushResult result =
+      p_sensor_frontend->pushImu(sample);
+  fast_lio::ros1::recordFrontendPushResult(
+      epoch_coordinator, result);
+  log_imu_push_result(result);
 }
 
-int process_increments = 0;
-void map_incremental()
-{
-    PointVector PointToAdd;
-    PointVector PointNoNeedDownsample;
-    PointToAdd.reserve(feats_down_size);
-    PointNoNeedDownsample.reserve(feats_down_size);
-    for (int i = 0; i < feats_down_size; i++)
-    {
-        /* transform to world frame */
-        pointBodyToWorld(&(feats_down_body->points[i]), &(feats_down_world->points[i]));
-        /* decide if need add to map */
-        if (!Nearest_Points[i].empty() && flg_EKF_inited)
-        {
-            const PointVector &points_near = Nearest_Points[i];
-            bool need_add = true;
-            BoxPointType Box_of_Point;
-            PointType downsample_result, mid_point; 
-            mid_point.x = floor(feats_down_world->points[i].x/filter_size_map_min)*filter_size_map_min + 0.5 * filter_size_map_min;
-            mid_point.y = floor(feats_down_world->points[i].y/filter_size_map_min)*filter_size_map_min + 0.5 * filter_size_map_min;
-            mid_point.z = floor(feats_down_world->points[i].z/filter_size_map_min)*filter_size_map_min + 0.5 * filter_size_map_min;
-            float dist  = calc_dist(feats_down_world->points[i],mid_point);
-            if (fabs(points_near[0].x - mid_point.x) > 0.5 * filter_size_map_min && fabs(points_near[0].y - mid_point.y) > 0.5 * filter_size_map_min && fabs(points_near[0].z - mid_point.z) > 0.5 * filter_size_map_min){
-                PointNoNeedDownsample.push_back(feats_down_world->points[i]);
-                continue;
-            }
-            for (int readd_i = 0; readd_i < NUM_MATCH_POINTS; readd_i ++)
-            {
-                if (points_near.size() < NUM_MATCH_POINTS) break;
-                if (calc_dist(points_near[readd_i], mid_point) < dist)
-                {
-                    need_add = false;
-                    break;
-                }
-            }
-            if (need_add) PointToAdd.push_back(feats_down_world->points[i]);
-        }
-        else
-        {
-            PointToAdd.push_back(feats_down_world->points[i]);
-        }
-    }
-
-    double st_time = omp_get_wtime();
-    add_point_size = ikdtree.Add_Points(PointToAdd, true);
-    ikdtree.Add_Points(PointNoNeedDownsample, false); 
-    add_point_size = PointToAdd.size() + PointNoNeedDownsample.size();
-    kdtree_incremental_time = omp_get_wtime() - st_time;
+// Copies one state into a ROS pose value without retaining core storage.
+template <typename PoseWithCovariance>
+void set_posestamp(
+    PoseWithCovariance& output,
+    const StateSnapshot& state) {
+  const Eigen::Quaterniond quaternion = stateQuaternion(state);
+  output.pose.position.x = state.position[0];
+  output.pose.position.y = state.position[1];
+  output.pose.position.z = state.position[2];
+  output.pose.orientation.x = quaternion.x();
+  output.pose.orientation.y = quaternion.y();
+  output.pose.orientation.z = quaternion.z();
+  output.pose.orientation.w = quaternion.w();
 }
 
-PointCloudXYZI::Ptr pcl_wait_pub(new PointCloudXYZI(500000, 1));
-PointCloudXYZI::Ptr pcl_wait_save(new PointCloudXYZI());
-// Publishes the world cloud and uses the explicitly supplied PCD destination.
+// Publishes current-frame odometry/covariance and the matching TF transform.
+void publish_odometry(
+    const ros::Publisher& pubOdomAftMapped,
+    double lidar_end_time,
+    const fast_lio::core::MappingResult& result) {
+  const StateSnapshot& state = *result.post_update_state;
+  odomAftMapped.header.frame_id = "camera_init";
+  odomAftMapped.child_frame_id = "body";
+  odomAftMapped.header.stamp =
+      ros::Time().fromSec(lidar_end_time);
+  set_posestamp(odomAftMapped.pose, state);
+  for (std::size_t index = 0;
+       index < result.current_odometry_covariance.size();
+       ++index) {
+    odomAftMapped.pose.covariance[index] =
+        result.current_odometry_covariance[index];
+  }
+  pubOdomAftMapped.publish(odomAftMapped);
+
+  static tf::TransformBroadcaster broadcaster;
+  tf::Transform transform;
+  transform.setOrigin(tf::Vector3(
+      state.position[0],
+      state.position[1],
+      state.position[2]));
+  const Eigen::Quaterniond quaternion = stateQuaternion(state);
+  transform.setRotation(tf::Quaternion(
+      quaternion.x(),
+      quaternion.y(),
+      quaternion.z(),
+      quaternion.w()));
+  broadcaster.sendTransform(tf::StampedTransform(
+      transform,
+      odomAftMapped.header.stamp,
+      "camera_init",
+      "body"));
+}
+
+// Preserves the existing every-tenth-successful-frame path publication gate.
+void publish_path(
+    const ros::Publisher& pubPath,
+    double lidar_end_time,
+    const StateSnapshot& state) {
+  set_posestamp(msg_body_pose, state);
+  msg_body_pose.header.stamp =
+      ros::Time().fromSec(lidar_end_time);
+  msg_body_pose.header.frame_id = "camera_init";
+
+  static int path_frame_count = 0;
+  ++path_frame_count;
+  if (path_frame_count % 10 == 0) {
+    path.poses.push_back(msg_body_pose);
+    pubPath.publish(path);
+  }
+}
+
+// Publishes world points and preserves existing PCD accumulation/flush rules.
 void publish_frame_world(
-    const ros::Publisher & pubLaserCloudFull,
-    const fast_lio::ros1::RuntimePaths &runtime_paths)
-{
-    if(scan_pub_en)
-    {
-        PointCloudXYZI::Ptr laserCloudFullRes(dense_pub_en ? feats_undistort : feats_down_body);
-        int size = laserCloudFullRes->points.size();
-        PointCloudXYZI::Ptr laserCloudWorld( \
-                        new PointCloudXYZI(size, 1));
+    const ros::Publisher& pubLaserCloudFull,
+    const fast_lio::ros1::RuntimePaths& runtime_paths,
+    double lidar_end_time,
+    const fast_lio::core::MappingResult& result) {
+  if (scan_pub_en) {
+    const auto& view = dense_pub_en
+        ? result.undistorted_world
+        : result.downsampled_world;
+    const PointCloud world = cloudFromView(view);
+    sensor_msgs::PointCloud2 message;
+    pcl::toROSMsg(world, message);
+    message.header.stamp = ros::Time().fromSec(lidar_end_time);
+    message.header.frame_id = "camera_init";
+    pubLaserCloudFull.publish(message);
+  }
 
-        for (int i = 0; i < size; i++)
-        {
-            RGBpointBodyToWorld(&laserCloudFullRes->points[i], \
-                                &laserCloudWorld->points[i]);
-        }
+  if (!pcd_save_en) {
+    return;
+  }
+  const PointCloud world =
+      cloudFromView(result.undistorted_world);
+  *pcl_wait_save += world;
 
-        sensor_msgs::PointCloud2 laserCloudmsg;
-        pcl::toROSMsg(*laserCloudWorld, laserCloudmsg);
-        laserCloudmsg.header.stamp = ros::Time().fromSec(lidar_end_time);
-        laserCloudmsg.header.frame_id = "camera_init";
-        pubLaserCloudFull.publish(laserCloudmsg);
+  static int scan_wait_num = 0;
+  ++scan_wait_num;
+  if (!pcl_wait_save->empty() &&
+      pcd_save_interval > 0 &&
+      scan_wait_num >= pcd_save_interval) {
+    ++pcd_index;
+    const std::string all_points_dir = runtime_paths.pcdFile(
+        "scans_" + std::to_string(pcd_index) + ".pcd");
+    pcl::PCDWriter pcd_writer;
+    if (pcd_writer.writeBinary(
+            all_points_dir, *pcl_wait_save) == 0) {
+      std::cout
+          << "current scan saved to "
+          << all_points_dir
+          << std::endl;
+    } else {
+      ROS_ERROR(
+          "Failed to save PCD to %s",
+          all_points_dir.c_str());
     }
-
-    /**************** save map ****************/
-    /* 1. make sure you have enough memories
-    /* 2. noted that pcd save will influence the real-time performences **/
-    if (pcd_save_en)
-    {
-        int size = feats_undistort->points.size();
-        PointCloudXYZI::Ptr laserCloudWorld( \
-                        new PointCloudXYZI(size, 1));
-
-        for (int i = 0; i < size; i++)
-        {
-            RGBpointBodyToWorld(&feats_undistort->points[i], \
-                                &laserCloudWorld->points[i]);
-        }
-        *pcl_wait_save += *laserCloudWorld;
-
-        static int scan_wait_num = 0;
-        scan_wait_num ++;
-        if (pcl_wait_save->size() > 0 && pcd_save_interval > 0  && scan_wait_num >= pcd_save_interval)
-        {
-            pcd_index ++;
-            string all_points_dir = runtime_paths.pcdFile(
-                "scans_" + to_string(pcd_index) + ".pcd");
-            pcl::PCDWriter pcd_writer;
-            if (pcd_writer.writeBinary(all_points_dir, *pcl_wait_save) == 0)
-            {
-                cout << "current scan saved to " << all_points_dir << endl;
-            }
-            else
-            {
-                ROS_ERROR("Failed to save PCD to %s", all_points_dir.c_str());
-            }
-            pcl_wait_save->clear();
-            scan_wait_num = 0;
-        }
-    }
+    pcl_wait_save->clear();
+    scan_wait_num = 0;
+  }
 }
 
-void publish_frame_body(const ros::Publisher & pubLaserCloudFull_body)
-{
-    int size = feats_undistort->points.size();
-    PointCloudXYZI::Ptr laserCloudIMUBody(new PointCloudXYZI(size, 1));
-
-    for (int i = 0; i < size; i++)
-    {
-        RGBpointBodyLidarToIMU(&feats_undistort->points[i], \
-                            &laserCloudIMUBody->points[i]);
-    }
-
-    sensor_msgs::PointCloud2 laserCloudmsg;
-    pcl::toROSMsg(*laserCloudIMUBody, laserCloudmsg);
-    laserCloudmsg.header.stamp = ros::Time().fromSec(lidar_end_time);
-    laserCloudmsg.header.frame_id = "body";
-    pubLaserCloudFull_body.publish(laserCloudmsg);
+// Publishes the already transformed dense cloud in the IMU body frame.
+void publish_frame_body(
+    const ros::Publisher& pubLaserCloudFullBody,
+    double lidar_end_time,
+    const fast_lio::core::MappingResult& result) {
+  const PointCloud body =
+      cloudFromView(result.undistorted_imu_body);
+  sensor_msgs::PointCloud2 message;
+  pcl::toROSMsg(body, message);
+  message.header.stamp = ros::Time().fromSec(lidar_end_time);
+  message.header.frame_id = "body";
+  pubLaserCloudFullBody.publish(message);
 }
 
-void publish_effect_world(const ros::Publisher & pubLaserCloudEffect)
-{
-    PointCloudXYZI::Ptr laserCloudWorld( \
-                    new PointCloudXYZI(effct_feat_num, 1));
-    for (int i = 0; i < effct_feat_num; i++)
-    {
-        RGBpointBodyToWorld(&laserCloudOri->points[i], \
-                            &laserCloudWorld->points[i]);
-    }
-    sensor_msgs::PointCloud2 laserCloudFullRes3;
-    pcl::toROSMsg(*laserCloudWorld, laserCloudFullRes3);
-    laserCloudFullRes3.header.stamp = ros::Time().fromSec(lidar_end_time);
-    laserCloudFullRes3.header.frame_id = "camera_init";
-    pubLaserCloudEffect.publish(laserCloudFullRes3);
+// Emits one warning for each already occurred invalid measurement callback.
+void publish_measurement_diagnostics(
+    const fast_lio::core::MappingResult& result) {
+  for (std::size_t diagnostic = 0;
+       diagnostic <
+       result.statistics.no_effective_point_diagnostic_count;
+       ++diagnostic) {
+    ROS_WARN("No Effective Points! \n");
+  }
 }
 
-void publish_map(const ros::Publisher & pubLaserCloudMap)
-{
-    sensor_msgs::PointCloud2 laserCloudMap;
-    pcl::toROSMsg(*featsFromMap, laserCloudMap);
-    laserCloudMap.header.stamp = ros::Time().fromSec(lidar_end_time);
-    laserCloudMap.header.frame_id = "camera_init";
-    pubLaserCloudMap.publish(laserCloudMap);
+// Copies existing parameters into the validated ROS-free mapping config.
+fast_lio::core::MappingConfig makeMappingConfig(
+    double filter_size_surf_min,
+    double filter_size_map_min,
+    double cube_len,
+    float detection_range,
+    double fov_deg,
+    int maximum_iterations,
+    double gyroscope_covariance,
+    double accelerometer_covariance,
+    double gyroscope_bias_covariance,
+    double accelerometer_bias_covariance) {
+  if (extrinT.size() != 3 || extrinR.size() != 9) {
+    throw std::invalid_argument(
+        "mapping extrinsic_T/extrinsic_R size is invalid");
+  }
+  fast_lio::core::MappingConfig config;
+  config.scan_voxel_leaf_size = filter_size_surf_min;
+  config.map_voxel_leaf_size = filter_size_map_min;
+  config.local_map_cube_length = cube_len;
+  config.detection_range = detection_range;
+  config.field_of_view_degrees = fov_deg;
+  config.maximum_iterations = maximum_iterations;
+  config.estimate_extrinsics = extrinsic_est_en;
+  std::copy(extrinT.begin(), extrinT.end(),
+            config.lidar_to_imu_translation.begin());
+  std::copy(extrinR.begin(), extrinR.end(),
+            config.lidar_to_imu_rotation.begin());
+  config.gyroscope_covariance = gyroscope_covariance;
+  config.accelerometer_covariance = accelerometer_covariance;
+  config.gyroscope_bias_covariance =
+      gyroscope_bias_covariance;
+  config.accelerometer_bias_covariance =
+      accelerometer_bias_covariance;
+  return config;
 }
 
-template<typename T>
-void set_posestamp(T & out)
-{
-    out.pose.position.x = state_point.pos(0);
-    out.pose.position.y = state_point.pos(1);
-    out.pose.position.z = state_point.pos(2);
-    out.pose.orientation.x = geoQuat.x;
-    out.pose.orientation.y = geoQuat.y;
-    out.pose.orientation.z = geoQuat.z;
-    out.pose.orientation.w = geoQuat.w;
-    
-}
+}  // namespace
 
-void publish_odometry(const ros::Publisher & pubOdomAftMapped)
-{
-    odomAftMapped.header.frame_id = "camera_init";
-    odomAftMapped.child_frame_id = "body";
-    odomAftMapped.header.stamp = ros::Time().fromSec(lidar_end_time);// ros::Time().fromSec(lidar_end_time);
-    set_posestamp(odomAftMapped.pose);
-    pubOdomAftMapped.publish(odomAftMapped);
-    auto P = kf.get_P();
-    for (int i = 0; i < 6; i ++)
-    {
-        int k = i < 3 ? i + 3 : i - 3;
-        odomAftMapped.pose.covariance[i*6 + 0] = P(k, 3);
-        odomAftMapped.pose.covariance[i*6 + 1] = P(k, 4);
-        odomAftMapped.pose.covariance[i*6 + 2] = P(k, 5);
-        odomAftMapped.pose.covariance[i*6 + 3] = P(k, 0);
-        odomAftMapped.pose.covariance[i*6 + 4] = P(k, 1);
-        odomAftMapped.pose.covariance[i*6 + 5] = P(k, 2);
+// Runs the ROS 1 adapter and synchronous mapping engine.
+int main(int argc, char** argv) {
+  ros::init(argc, argv, "laserMapping");
+  ros::NodeHandle nh;
+
+  int lidar_type = 1;
+  double preprocess_blind = 0.01;
+  int preprocess_scan_lines = 16;
+  int point_filter_num = 2;
+  bool feature_extract_enabled = false;
+  string configured_output_directory;
+  int NUM_MAX_ITERATIONS = 4;
+  double filter_size_corner_min = 0.5;
+  double filter_size_surf_min = 0.5;
+  double filter_size_map_min = 0.5;
+  double cube_len = 200.0;
+  float DET_RANGE = 300.0F;
+  double fov_deg = 180.0;
+  double gyr_cov = 0.1;
+  double acc_cov = 0.1;
+  double b_gyr_cov = 0.0001;
+  double b_acc_cov = 0.0001;
+
+  nh.param<bool>("publish/path_en",path_en, true);
+  nh.param<bool>("publish/scan_publish_en",scan_pub_en, true);
+  nh.param<bool>("publish/dense_publish_en",dense_pub_en, true);
+  nh.param<bool>("publish/scan_bodyframe_pub_en",scan_body_pub_en, true);
+  nh.param<int>("max_iteration",NUM_MAX_ITERATIONS,4);
+  nh.param<string>("map_file_path",map_file_path,"");
+  nh.param<string>("common/lid_topic",lid_topic,"/livox/lidar");
+  nh.param<string>("common/imu_topic", imu_topic,"/livox/imu");
+  nh.param<bool>("common/time_sync_en", time_sync_en, false);
+  nh.param<double>("common/time_offset_lidar_to_imu", time_diff_lidar_to_imu, 0.0);
+  nh.param<string>(
+      "common/output_directory", configured_output_directory, "");
+  nh.param<double>("filter_size_corner",filter_size_corner_min,0.5);
+  nh.param<double>("filter_size_surf",filter_size_surf_min,0.5);
+  nh.param<double>("filter_size_map",filter_size_map_min,0.5);
+  nh.param<double>("cube_side_length",cube_len,200);
+  nh.param<float>("mapping/det_range",DET_RANGE,300.f);
+  nh.param<double>("mapping/fov_degree",fov_deg,180);
+  nh.param<double>("mapping/gyr_cov",gyr_cov,0.1);
+  nh.param<double>("mapping/acc_cov",acc_cov,0.1);
+  nh.param<double>("mapping/b_gyr_cov",b_gyr_cov,0.0001);
+  nh.param<double>("mapping/b_acc_cov",b_acc_cov,0.0001);
+  nh.param<double>("preprocess/blind", preprocess_blind, 0.01);
+  nh.param<int>("preprocess/lidar_type", lidar_type, 1);
+  nh.param<int>("preprocess/scan_line", preprocess_scan_lines, 16);
+  nh.param<int>("point_filter_num", point_filter_num, 2);
+  nh.param<bool>(
+      "feature_extract_enable", feature_extract_enabled, false);
+  nh.param<bool>("runtime_pos_log_enable", runtime_pos_log, 0);
+  nh.param<bool>("mapping/extrinsic_est_en", extrinsic_est_en, true);
+  nh.param<bool>("pcd_save/pcd_save_en", pcd_save_en, false);
+  nh.param<int>("pcd_save/interval", pcd_save_interval, -1);
+  nh.param<vector<double>>(
+      "mapping/extrinsic_T", extrinT, vector<double>());
+  nh.param<vector<double>>(
+      "mapping/extrinsic_R", extrinR, vector<double>());
+
+  if (lidar_type != 1) {
+    ROS_FATAL(
+        "Unsupported preprocess/lidar_type=%d; only 1 (Mid-360) is "
+        "supported",
+        lidar_type);
+    return 1;
+  }
+
+  try {
+    p_sensor_frontend =
+        std::make_unique<fast_lio::core::SensorFrontend>(
+            fast_lio::ros1::makeSensorFrontendConfig(
+                feature_extract_enabled,
+                preprocess_scan_lines,
+                preprocess_blind,
+                point_filter_num,
+                time_sync_en,
+                time_diff_lidar_to_imu));
+  } catch (const std::invalid_argument& error) {
+    ROS_FATAL(
+        "Invalid Mid-360 preprocessing configuration: %s",
+        error.what());
+    return 1;
+  }
+
+  std::unique_ptr<fast_lio::ros1::RuntimePaths> runtime_paths;
+  try {
+    runtime_paths =
+        std::make_unique<fast_lio::ros1::RuntimePaths>(
+            configured_output_directory);
+  } catch (const std::runtime_error& error) {
+    ROS_FATAL("%s", error.what());
+    return 1;
+  }
+  ROS_INFO(
+      "FAST-LIO output directory: %s",
+      runtime_paths->rootDirectory().c_str());
+
+  std::unique_ptr<fast_lio::core::MappingEngine> mapping_engine;
+  try {
+    mapping_engine =
+        std::make_unique<fast_lio::core::MappingEngine>(
+            makeMappingConfig(
+                filter_size_surf_min,
+                filter_size_map_min,
+                cube_len,
+                DET_RANGE,
+                fov_deg,
+                NUM_MAX_ITERATIONS,
+                gyr_cov,
+                acc_cov,
+                b_gyr_cov,
+                b_acc_cov));
+  } catch (const std::invalid_argument& error) {
+    ROS_FATAL("Invalid mapping configuration: %s", error.what());
+    return 1;
+  }
+
+  path.header.stamp = ros::Time::now();
+  path.header.frame_id = "camera_init";
+
+  FILE* fp = nullptr;
+  if (runtime_pos_log) {
+    const std::string pos_log_dir =
+        runtime_paths->logFile("pos_log.txt");
+    fp = std::fopen(pos_log_dir.c_str(), "w");
+    if (fp == nullptr) {
+      ROS_FATAL(
+          "Cannot open runtime position log '%s'",
+          pos_log_dir.c_str());
+      return 1;
     }
+  }
 
-    static tf::TransformBroadcaster br;
-    tf::Transform                   transform;
-    tf::Quaternion                  q;
-    transform.setOrigin(tf::Vector3(odomAftMapped.pose.pose.position.x, \
-                                    odomAftMapped.pose.pose.position.y, \
-                                    odomAftMapped.pose.pose.position.z));
-    q.setW(odomAftMapped.pose.pose.orientation.w);
-    q.setX(odomAftMapped.pose.pose.orientation.x);
-    q.setY(odomAftMapped.pose.pose.orientation.y);
-    q.setZ(odomAftMapped.pose.pose.orientation.z);
-    transform.setRotation( q );
-    br.sendTransform( tf::StampedTransform( transform, odomAftMapped.header.stamp, "camera_init", "body" ) );
-}
-
-void publish_path(const ros::Publisher pubPath)
-{
-    set_posestamp(msg_body_pose);
-    msg_body_pose.header.stamp = ros::Time().fromSec(lidar_end_time);
-    msg_body_pose.header.frame_id = "camera_init";
-
-    /*** if path is too large, the rvis will crash ***/
-    static int jjj = 0;
-    jjj++;
-    if (jjj % 10 == 0) 
-    {
-        path.poses.push_back(msg_body_pose);
-        pubPath.publish(path);
-    }
-}
-
-void h_share_model(state_ikfom &s, esekfom::dyn_share_datastruct<double> &ekfom_data)
-{
-    double match_start = omp_get_wtime();
-    laserCloudOri->clear(); 
-    corr_normvect->clear(); 
-    total_residual = 0.0; 
-
-    /** closest surface search and residual computation **/
-    #ifdef MP_EN
-        omp_set_num_threads(MP_PROC_NUM);
-        #pragma omp parallel for
-    #endif
-    for (int i = 0; i < feats_down_size; i++)
-    {
-        PointType &point_body  = feats_down_body->points[i]; 
-        PointType &point_world = feats_down_world->points[i]; 
-
-        /* transform to world frame */
-        V3D p_body(point_body.x, point_body.y, point_body.z);
-        V3D p_global(s.rot * (s.offset_R_L_I*p_body + s.offset_T_L_I) + s.pos);
-        point_world.x = p_global(0);
-        point_world.y = p_global(1);
-        point_world.z = p_global(2);
-        point_world.intensity = point_body.intensity;
-
-        vector<float> pointSearchSqDis(NUM_MATCH_POINTS);
-
-        auto &points_near = Nearest_Points[i];
-
-        if (ekfom_data.converge)
-        {
-            /** Find the closest surfaces in the map **/
-            ikdtree.Nearest_Search(point_world, NUM_MATCH_POINTS, points_near, pointSearchSqDis);
-            point_selected_surf[i] = points_near.size() < NUM_MATCH_POINTS ? false : pointSearchSqDis[NUM_MATCH_POINTS - 1] > 5 ? false : true;
-        }
-
-        if (!point_selected_surf[i]) continue;
-
-        VF(4) pabcd;
-        point_selected_surf[i] = false;
-        if (esti_plane(pabcd, points_near, 0.1f))
-        {
-            float pd2 = pabcd(0) * point_world.x + pabcd(1) * point_world.y + pabcd(2) * point_world.z + pabcd(3);
-            float s = 1 - 0.9 * fabs(pd2) / sqrt(p_body.norm());
-
-            if (s > 0.9)
-            {
-                point_selected_surf[i] = true;
-                normvec->points[i].x = pabcd(0);
-                normvec->points[i].y = pabcd(1);
-                normvec->points[i].z = pabcd(2);
-                normvec->points[i].intensity = pd2;
-                res_last[i] = abs(pd2);
-            }
-        }
-    }
-    
-    effct_feat_num = 0;
-
-    for (int i = 0; i < feats_down_size; i++)
-    {
-        if (point_selected_surf[i])
-        {
-            laserCloudOri->points[effct_feat_num] = feats_down_body->points[i];
-            corr_normvect->points[effct_feat_num] = normvec->points[i];
-            total_residual += res_last[i];
-            effct_feat_num ++;
-        }
-    }
-
-    if (effct_feat_num < 1)
-    {
-        ekfom_data.valid = false;
-        ROS_WARN("No Effective Points! \n");
-        return;
-    }
-
-    res_mean_last = total_residual / effct_feat_num;
-    match_time  += omp_get_wtime() - match_start;
-    double solve_start_  = omp_get_wtime();
-    
-    /*** Computation of Measuremnt Jacobian matrix H and measurents vector ***/
-    ekfom_data.h_x = MatrixXd::Zero(effct_feat_num, 12); //23
-    ekfom_data.h.resize(effct_feat_num);
-
-    for (int i = 0; i < effct_feat_num; i++)
-    {
-        const PointType &laser_p  = laserCloudOri->points[i];
-        V3D point_this_be(laser_p.x, laser_p.y, laser_p.z);
-        M3D point_be_crossmat;
-        point_be_crossmat << SKEW_SYM_MATRX(point_this_be);
-        V3D point_this = s.offset_R_L_I * point_this_be + s.offset_T_L_I;
-        M3D point_crossmat;
-        point_crossmat<<SKEW_SYM_MATRX(point_this);
-
-        /*** get the normal vector of closest surface/corner ***/
-        const PointType &norm_p = corr_normvect->points[i];
-        V3D norm_vec(norm_p.x, norm_p.y, norm_p.z);
-
-        /*** calculate the Measuremnt Jacobian matrix H ***/
-        V3D C(s.rot.conjugate() *norm_vec);
-        V3D A(point_crossmat * C);
-        if (extrinsic_est_en)
-        {
-            V3D B(point_be_crossmat * s.offset_R_L_I.conjugate() * C); //s.rot.conjugate()*norm_vec);
-            ekfom_data.h_x.block<1, 12>(i,0) << norm_p.x, norm_p.y, norm_p.z, VEC_FROM_ARRAY(A), VEC_FROM_ARRAY(B), VEC_FROM_ARRAY(C);
-        }
-        else
-        {
-            ekfom_data.h_x.block<1, 12>(i,0) << norm_p.x, norm_p.y, norm_p.z, VEC_FROM_ARRAY(A), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0;
-        }
-
-        /*** Measuremnt: distance to the closest surface/corner ***/
-        ekfom_data.h(i) = -norm_p.intensity;
-    }
-    solve_time += omp_get_wtime() - solve_start_;
-}
-
-int main(int argc, char** argv)
-{
-    ros::init(argc, argv, "laserMapping");
-    ros::NodeHandle nh;
-
-    int lidar_type = 1;
-    double preprocess_blind = 0.01;
-    int preprocess_scan_lines = 16;
-    int point_filter_num = 2;
-    bool feature_extract_enabled = false;
-    string configured_output_directory;
-
-    nh.param<bool>("publish/path_en",path_en, true);
-    nh.param<bool>("publish/scan_publish_en",scan_pub_en, true);
-    nh.param<bool>("publish/dense_publish_en",dense_pub_en, true);
-    nh.param<bool>("publish/scan_bodyframe_pub_en",scan_body_pub_en, true);
-    nh.param<int>("max_iteration",NUM_MAX_ITERATIONS,4);
-    nh.param<string>("map_file_path",map_file_path,"");
-    nh.param<string>("common/lid_topic",lid_topic,"/livox/lidar");
-    nh.param<string>("common/imu_topic", imu_topic,"/livox/imu");
-    nh.param<bool>("common/time_sync_en", time_sync_en, false);
-    nh.param<double>("common/time_offset_lidar_to_imu", time_diff_lidar_to_imu, 0.0);
-    nh.param<string>(
-        "common/output_directory", configured_output_directory, "");
-    nh.param<double>("filter_size_corner",filter_size_corner_min,0.5);
-    nh.param<double>("filter_size_surf",filter_size_surf_min,0.5);
-    nh.param<double>("filter_size_map",filter_size_map_min,0.5);
-    nh.param<double>("cube_side_length",cube_len,200);
-    nh.param<float>("mapping/det_range",DET_RANGE,300.f);
-    nh.param<double>("mapping/fov_degree",fov_deg,180);
-    nh.param<double>("mapping/gyr_cov",gyr_cov,0.1);
-    nh.param<double>("mapping/acc_cov",acc_cov,0.1);
-    nh.param<double>("mapping/b_gyr_cov",b_gyr_cov,0.0001);
-    nh.param<double>("mapping/b_acc_cov",b_acc_cov,0.0001);
-    nh.param<double>("preprocess/blind", preprocess_blind, 0.01);
-    nh.param<int>("preprocess/lidar_type", lidar_type, 1);
-    nh.param<int>("preprocess/scan_line", preprocess_scan_lines, 16);
-    nh.param<int>("point_filter_num", point_filter_num, 2);
-    nh.param<bool>(
-        "feature_extract_enable", feature_extract_enabled, false);
-    nh.param<bool>("runtime_pos_log_enable", runtime_pos_log, 0);
-    nh.param<bool>("mapping/extrinsic_est_en", extrinsic_est_en, true);
-    nh.param<bool>("pcd_save/pcd_save_en", pcd_save_en, false);
-    nh.param<int>("pcd_save/interval", pcd_save_interval, -1);
-    nh.param<vector<double>>("mapping/extrinsic_T", extrinT, vector<double>());
-    nh.param<vector<double>>("mapping/extrinsic_R", extrinR, vector<double>());
-
-    if (lidar_type != 1)
-    {
-        ROS_FATAL(
-            "Unsupported preprocess/lidar_type=%d; only 1 (Mid-360) is "
-            "supported",
-            lidar_type);
-        return 1;
-    }
-
-    try
-    {
-        p_sensor_frontend =
-            std::make_unique<fast_lio::core::SensorFrontend>(
-                fast_lio::ros1::makeSensorFrontendConfig(
-                    feature_extract_enabled,
-                    preprocess_scan_lines,
-                    preprocess_blind,
-                    point_filter_num,
-                    time_sync_en,
-                    time_diff_lidar_to_imu));
-    }
-    catch (const std::invalid_argument &error)
-    {
-        ROS_FATAL(
-            "Invalid Mid-360 preprocessing configuration: %s",
-            error.what());
-        return 1;
-    }
-
-    std::unique_ptr<fast_lio::ros1::RuntimePaths> runtime_paths;
-    try
-    {
-        runtime_paths =
-            std::make_unique<fast_lio::ros1::RuntimePaths>(
-                configured_output_directory);
-    }
-    catch (const std::runtime_error &error)
-    {
-        ROS_FATAL("%s", error.what());
-        return 1;
-    }
-    ROS_INFO(
-        "FAST-LIO output directory: %s",
+  std::ofstream fout_pre;
+  std::ofstream fout_out;
+  std::ofstream fout_dbg;
+  fout_pre.open(
+      runtime_paths->logFile("mat_pre.txt"), std::ios::out);
+  fout_out.open(
+      runtime_paths->logFile("mat_out.txt"), std::ios::out);
+  fout_dbg.open(
+      runtime_paths->logFile("dbg.txt"), std::ios::out);
+  if (!fout_pre || !fout_out || !fout_dbg) {
+    ROS_FATAL(
+        "Cannot open debug logs under '%s'",
         runtime_paths->rootDirectory().c_str());
-    
-    path.header.stamp    = ros::Time::now();
-    path.header.frame_id ="camera_init";
+    if (fp != nullptr) {
+      std::fclose(fp);
+    }
+    return 1;
+  }
 
-    /*** variables definition ***/
-    int effect_feat_num = 0, frame_num = 0;
-    double deltaT, deltaR, aver_time_consu = 0, aver_time_icp = 0, aver_time_match = 0, aver_time_incre = 0, aver_time_solve = 0, aver_time_const_H_time = 0;
-    bool flg_EKF_converged, EKF_stop_flg = 0;
-    
-    FOV_DEG = (fov_deg + 10.0) > 179.9 ? 179.9 : (fov_deg + 10.0);
-    HALF_FOV_COS = cos((FOV_DEG) * 0.5 * PI_M / 180.0);
+  ros::Subscriber sub_pcl =
+      nh.subscribe(lid_topic, 200000, livox_pcl_cbk);
+  ros::Subscriber sub_imu =
+      nh.subscribe(imu_topic, 200000, imu_cbk);
+  ros::Publisher pubLaserCloudFull =
+      nh.advertise<sensor_msgs::PointCloud2>
+          ("/cloud_registered", 100000);
+  ros::Publisher pubLaserCloudFull_body =
+      nh.advertise<sensor_msgs::PointCloud2>
+          ("/cloud_registered_body", 100000);
+  ros::Publisher pubLaserCloudEffect =
+      nh.advertise<sensor_msgs::PointCloud2>
+          ("/cloud_effected", 100000);
+  ros::Publisher pubLaserCloudMap =
+      nh.advertise<sensor_msgs::PointCloud2>
+          ("/Laser_map", 100000);
+  ros::Publisher pubOdomAftMapped =
+      nh.advertise<nav_msgs::Odometry>
+          ("/Odometry", 100000);
+  ros::Publisher pubPath =
+      nh.advertise<nav_msgs::Path>
+          ("/path", 100000);
+  (void)sub_pcl;
+  (void)sub_imu;
+  (void)pubLaserCloudEffect;
+  (void)pubLaserCloudMap;
+  (void)filter_size_corner_min;
 
-    _featsArray.reset(new PointCloudXYZI());
+  signal(SIGINT, SigHandle);
+  ros::Rate rate(5000);
+  bool status = ros::ok();
+  bool runtime_fault_latched = false;
+  double first_lidar_time = 0.0;
+  int frame_num = 0;
+  double average_total = 0.0;
+  double average_icp = 0.0;
+  double average_match = 0.0;
+  double average_solve = 0.0;
+  double average_model = 0.0;
+  std::array<double, 3> legacy_pre_euler{};
 
-    memset(point_selected_surf, true, sizeof(point_selected_surf));
-    memset(res_last, -1000.0f, sizeof(res_last));
-    downSizeFilterSurf.setLeafSize(filter_size_surf_min, filter_size_surf_min, filter_size_surf_min);
-    downSizeFilterMap.setLeafSize(filter_size_map_min, filter_size_map_min, filter_size_map_min);
-    memset(point_selected_surf, true, sizeof(point_selected_surf));
-    memset(res_last, -1000.0f, sizeof(res_last));
-
-    Lidar_T_wrt_IMU<<VEC_FROM_ARRAY(extrinT);
-    Lidar_R_wrt_IMU<<MAT_FROM_ARRAY(extrinR);
-    fast_lio::core::ImuProcessor imu_processor;
-    imu_processor.setExtrinsic(Lidar_T_wrt_IMU, Lidar_R_wrt_IMU);
-    imu_processor.setGyroscopeCovariance(
-        V3D(gyr_cov, gyr_cov, gyr_cov));
-    imu_processor.setAccelerometerCovariance(
-        V3D(acc_cov, acc_cov, acc_cov));
-    imu_processor.setGyroscopeBiasCovariance(
-        V3D(b_gyr_cov, b_gyr_cov, b_gyr_cov));
-    imu_processor.setAccelerometerBiasCovariance(
-        V3D(b_acc_cov, b_acc_cov, b_acc_cov));
-    double epsi[23] = {0.001};
-    fill(epsi, epsi+23, 0.001);
-    kf.init_dyn_share(get_f, df_dx, df_dw, h_share_model, NUM_MAX_ITERATIONS, epsi);
-
-    /*** debug record ***/
-    FILE *fp = nullptr;
-    if (runtime_pos_log)
-    {
-        string pos_log_dir = runtime_paths->logFile("pos_log.txt");
-        fp = fopen(pos_log_dir.c_str(),"w");
-        if (fp == nullptr)
-        {
-            ROS_FATAL(
-                "Cannot open runtime position log '%s'",
-                pos_log_dir.c_str());
-            return 1;
-        }
+  while (status) {
+    if (flg_exit) {
+      break;
+    }
+    ros::spinOnce();
+    if (fast_lio::ros1::coordinateAfterSpinOnce(
+            epoch_coordinator) ==
+        fast_lio::ros1::SpinAction::kFaultLatched) {
+      ROS_FATAL(
+          "Frontend epoch coordination fault latched; restart required");
+      runtime_fault_latched = true;
+      break;
     }
 
-    ofstream fout_pre, fout_out, fout_dbg;
-    fout_pre.open(runtime_paths->logFile("mat_pre.txt"),ios::out);
-    fout_out.open(runtime_paths->logFile("mat_out.txt"),ios::out);
-    fout_dbg.open(runtime_paths->logFile("dbg.txt"),ios::out);
-    if (!fout_pre || !fout_out || !fout_dbg)
-    {
+    fast_lio::core::MeasurementResult measurement_result =
+        p_sensor_frontend->tryGetMeasurement();
+    const fast_lio::ros1::MeasurementAction measurement_action =
+        fast_lio::ros1::coordinateMeasurement(
+            epoch_coordinator,
+            measurement_result);
+    if (measurement_action ==
+        fast_lio::ros1::MeasurementAction::kFaultLatched) {
+      ROS_FATAL(
+          "Frontend measurement fault latched; restart required");
+      runtime_fault_latched = true;
+      break;
+    }
+    if (measurement_action !=
+        fast_lio::ros1::MeasurementAction::kWait) {
+      fast_lio::core::MeasurementGroup &measurement =
+          *measurement_result.measurement;
+      const double current_preprocessing_duration_seconds =
+          measurement_result.preprocessing_duration_seconds
+              .value_or(0.0);
+
+      if (measurement_action ==
+          fast_lio::ros1::MeasurementAction::kSkipFirst) {
+        first_lidar_time =
+            *epoch_coordinator.snapshot()
+                 .first_lidar_time_seconds;
+        continue;
+      }
+
+      const double current_lidar_begin_time =
+          measurement.lidar_begin_time_seconds;
+      const double lidar_end_time =
+          measurement.lidar_end_time_seconds;
+      const fast_lio::core::MappingResult process_result =
+          mapping_engine->process(
+              measurement, first_lidar_time);
+      const fast_lio::ros1::ProcessAction process_action =
+          fast_lio::ros1::coordinateMappingResult(
+              epoch_coordinator,
+              measurement,
+              process_result);
+      if (process_action ==
+          fast_lio::ros1::ProcessAction::kFaultLatched) {
+        publish_measurement_diagnostics(process_result);
         ROS_FATAL(
-            "Cannot open debug logs under '%s'",
-            runtime_paths->rootDirectory().c_str());
-        if (fp != nullptr)
-        {
-            fclose(fp);
+            "Mapping engine fault latched; restart required");
+        runtime_fault_latched = true;
+        break;
+      }
+      if (process_action ==
+          fast_lio::ros1::ProcessAction::kInitializingContinue) {
+        if (process_result.initialization_completed) {
+          ROS_INFO("IMU Initial Done");
         }
-        return 1;
+        continue;
+      }
+
+      if (process_result.status ==
+          fast_lio::core::MappingProcessStatus::kEmptyScan ||
+          process_result.status ==
+          fast_lio::core::MappingProcessStatus::kTooFewPoints) {
+        ROS_WARN("No point, skip this scan!\n");
+        continue;
+      }
+      if (process_result.status ==
+              fast_lio::core::MappingProcessStatus::
+                  kMapInitializationDeferred ||
+          process_result.status ==
+              fast_lio::core::MappingProcessStatus::kMapInitialized) {
+        continue;
+      }
+      if (!process_result.output_eligible ||
+          !process_result.pre_update_state.has_value() ||
+          !process_result.post_update_state.has_value()) {
+        ROS_FATAL(
+            "Mapping engine returned an invalid success result");
+        runtime_fault_latched = true;
+        break;
+      }
+
+      const double relative_time_seconds =
+          current_lidar_begin_time - first_lidar_time;
+      writeStateLog(
+          fout_pre,
+          relative_time_seconds,
+          *process_result.pre_update_state,
+          legacy_pre_euler,
+          0,
+          false);
+      publish_measurement_diagnostics(process_result);
+      publish_odometry(
+          pubOdomAftMapped,
+          lidar_end_time,
+          process_result);
+
+      const StateSnapshot& state =
+          *process_result.post_update_state;
+      legacy_pre_euler =
+          eulerDegrees(state.orientation_quaternion);
+      if (path_en) {
+        publish_path(pubPath, lidar_end_time, state);
+      }
+      if (scan_pub_en || pcd_save_en) {
+        publish_frame_world(
+            pubLaserCloudFull,
+            *runtime_paths,
+            lidar_end_time,
+            process_result);
+      }
+      if (scan_pub_en && scan_body_pub_en) {
+        publish_frame_body(
+            pubLaserCloudFull_body,
+            lidar_end_time,
+            process_result);
+      }
+
+      if (runtime_pos_log) {
+        ++frame_num;
+        const auto& timings = process_result.timings;
+        const auto& statistics = process_result.statistics;
+        average_total =
+            average_total * (frame_num - 1) / frame_num +
+            timings.total_seconds / frame_num;
+        average_icp =
+            average_icp * (frame_num - 1) / frame_num +
+            timings.measurement_update_seconds / frame_num;
+        average_match =
+            average_match * (frame_num - 1) / frame_num +
+            timings.neighbor_search_seconds / frame_num;
+        average_solve =
+            average_solve * (frame_num - 1) / frame_num +
+            (timings.measurement_model_seconds +
+             timings.filter_solve_seconds) /
+                frame_num;
+        average_model =
+            average_model * (frame_num - 1) / frame_num +
+            timings.measurement_model_seconds / frame_num;
+        T1[time_log_counter] = current_lidar_begin_time;
+        s_plot[time_log_counter] = timings.total_seconds;
+        s_plot2[time_log_counter] =
+            statistics.undistorted_point_count;
+        s_plot3[time_log_counter] =
+            timings.map_incremental_seconds;
+        s_plot4[time_log_counter] =
+            timings.neighbor_search_seconds;
+        s_plot5[time_log_counter] =
+            statistics.deleted_point_count;
+        s_plot6[time_log_counter] =
+            timings.map_delete_seconds;
+        s_plot7[time_log_counter] =
+            statistics.map_total_point_count_before_update;
+        s_plot8[time_log_counter] =
+            statistics.map_total_point_count;
+        s_plot9[time_log_counter] = average_total;
+        s_plot10[time_log_counter] =
+            statistics.inserted_point_count;
+        s_plot11[time_log_counter] =
+            current_preprocessing_duration_seconds;
+        time_log_counter++;
+        std::printf(
+            "[ mapping ]: time: IMU + Map + Input Downsample: %0.6f "
+            "ave match: %0.6f ave solve: %0.6f  ave ICP: %0.6f  "
+            "map incre: %0.6f ave total: %0.6f icp: %0.6f "
+            "construct H: %0.6f \n",
+            timings.imu_and_downsample_seconds,
+            average_match,
+            average_solve,
+            timings.measurement_update_seconds,
+            timings.map_incremental_seconds,
+            average_total,
+            average_icp,
+            average_model);
+        writeStateLog(
+            fout_out,
+            relative_time_seconds,
+            state,
+            legacy_pre_euler,
+            statistics.undistorted_point_count,
+            true);
+        dump_lio_state_to_log(
+            fp, relative_time_seconds, state);
+      }
     }
 
-    /*** ROS subscribe initialization ***/
-    ros::Subscriber sub_pcl =
-        nh.subscribe(lid_topic, 200000, livox_pcl_cbk);
-    ros::Subscriber sub_imu = nh.subscribe(imu_topic, 200000, imu_cbk);
-    ros::Publisher pubLaserCloudFull = nh.advertise<sensor_msgs::PointCloud2>
-            ("/cloud_registered", 100000);
-    ros::Publisher pubLaserCloudFull_body = nh.advertise<sensor_msgs::PointCloud2>
-            ("/cloud_registered_body", 100000);
-    ros::Publisher pubLaserCloudEffect = nh.advertise<sensor_msgs::PointCloud2>
-            ("/cloud_effected", 100000);
-    ros::Publisher pubLaserCloudMap = nh.advertise<sensor_msgs::PointCloud2>
-            ("/Laser_map", 100000);
-    ros::Publisher pubOdomAftMapped = nh.advertise<nav_msgs::Odometry> 
-            ("/Odometry", 100000);
-    ros::Publisher pubPath          = nh.advertise<nav_msgs::Path> 
-            ("/path", 100000);
-//------------------------------------------------------------------------------------------------------
-    signal(SIGINT, SigHandle);
-    ros::Rate rate(5000);
-    bool status = ros::ok();
-    bool runtime_fault_latched = false;
-    while (status)
-    {
-        if (flg_exit) break;
-        ros::spinOnce();
-        if (fast_lio::ros1::coordinateAfterSpinOnce(epoch_coordinator) ==
-            fast_lio::ros1::SpinAction::kFaultLatched)
-        {
-            ROS_FATAL(
-                "Frontend epoch coordination fault latched; restart required");
-            runtime_fault_latched = true;
-            break;
-        }
+    status = ros::ok();
+    rate.sleep();
+  }
 
-        fast_lio::core::MeasurementResult measurement_result =
-            p_sensor_frontend->tryGetMeasurement();
-        const fast_lio::ros1::MeasurementAction measurement_action =
-            fast_lio::ros1::coordinateMeasurement(
-                epoch_coordinator,
-                measurement_result);
-        if (measurement_action ==
-            fast_lio::ros1::MeasurementAction::kFaultLatched)
-        {
-            ROS_FATAL(
-                "Frontend measurement fault latched; restart required");
-            runtime_fault_latched = true;
-            break;
-        }
-        if (measurement_action !=
-            fast_lio::ros1::MeasurementAction::kWait)
-        {
-            fast_lio::core::MeasurementGroup &measurement =
-                *measurement_result.measurement;
-            const double current_preprocessing_duration_seconds =
-                measurement_result.preprocessing_duration_seconds
-                    .value_or(0.0);
-
-            if (measurement_action ==
-                fast_lio::ros1::MeasurementAction::kSkipFirst)
-            {
-                first_lidar_time =
-                    *epoch_coordinator.snapshot()
-                         .first_lidar_time_seconds;
-                continue;
-            }
-
-            current_lidar_begin_time =
-                measurement.lidar_begin_time_seconds;
-            lidar_end_time = measurement.lidar_end_time_seconds;
-
-            double t0,t1,t2,t3,t4,t5,match_start, solve_start, svd_time;
-
-            match_time = 0;
-            kdtree_search_time = 0.0;
-            solve_time = 0;
-            solve_const_H_time = 0;
-            svd_time   = 0;
-            t0 = omp_get_wtime();
-
-            const fast_lio::core::ImuProcessResult process_result =
-                imu_processor.process(
-                    measurement, kf, *feats_undistort);
-            const fast_lio::ros1::ProcessAction process_action =
-                fast_lio::ros1::coordinateImuProcessResult(
-                    epoch_coordinator, measurement, process_result);
-            if (process_action ==
-                fast_lio::ros1::ProcessAction::kFaultLatched)
-            {
-                ROS_FATAL(
-                    "IMU processor fault latched; restart required");
-                runtime_fault_latched = true;
-                break;
-            }
-            if (process_action ==
-                fast_lio::ros1::ProcessAction::kInitializingContinue)
-            {
-                if (process_result.initialization_completed)
-                {
-                    ROS_INFO("IMU Initial Done");
-                }
-                continue;
-            }
-
-            state_point = kf.get_x();
-            pos_lid = state_point.pos + state_point.rot * state_point.offset_T_L_I;
-
-            if (feats_undistort->empty() || (feats_undistort == NULL))
-            {
-                ROS_WARN("No point, skip this scan!\n");
-                continue;
-            }
-
-            flg_EKF_inited = (current_lidar_begin_time - first_lidar_time) < INIT_TIME ? \
-                            false : true;
-            /*** Segment the map in lidar FOV ***/
-            lasermap_fov_segment();
-
-            /*** downsample the feature points in a scan ***/
-            downSizeFilterSurf.setInputCloud(feats_undistort);
-            downSizeFilterSurf.filter(*feats_down_body);
-            t1 = omp_get_wtime();
-            feats_down_size = feats_down_body->points.size();
-            /*** initialize the map kdtree ***/
-            if(ikdtree.Root_Node == nullptr)
-            {
-                if(feats_down_size > 5)
-                {
-                    ikdtree.set_downsample_param(filter_size_map_min);
-                    feats_down_world->resize(feats_down_size);
-                    for(int i = 0; i < feats_down_size; i++)
-                    {
-                        pointBodyToWorld(&(feats_down_body->points[i]), &(feats_down_world->points[i]));
-                    }
-                    ikdtree.Build(feats_down_world->points);
-                }
-                continue;
-            }
-            int featsFromMapNum = ikdtree.validnum();
-            kdtree_size_st = ikdtree.size();
-            
-            // cout<<"[ mapping ]: In num: "<<feats_undistort->points.size()<<" downsamp "<<feats_down_size<<" Map num: "<<featsFromMapNum<<"effect num:"<<effct_feat_num<<endl;
-
-            /*** ICP and iterated Kalman filter update ***/
-            if (feats_down_size < 5)
-            {
-                ROS_WARN("No point, skip this scan!\n");
-                continue;
-            }
-            
-            normvec->resize(feats_down_size);
-            feats_down_world->resize(feats_down_size);
-
-            V3D ext_euler = SO3ToEuler(state_point.offset_R_L_I);
-            fout_pre<<setw(20)<<current_lidar_begin_time - first_lidar_time<<" "<<euler_cur.transpose()<<" "<< state_point.pos.transpose()<<" "<<ext_euler.transpose() << " "<<state_point.offset_T_L_I.transpose()<< " " << state_point.vel.transpose() \
-            <<" "<<state_point.bg.transpose()<<" "<<state_point.ba.transpose()<<" "<<state_point.grav<< endl;
-
-            if(0) // If you need to see map point, change to "if(1)"
-            {
-                PointVector ().swap(ikdtree.PCL_Storage);
-                ikdtree.flatten(ikdtree.Root_Node, ikdtree.PCL_Storage, NOT_RECORD);
-                featsFromMap->clear();
-                featsFromMap->points = ikdtree.PCL_Storage;
-            }
-
-            pointSearchInd_surf.resize(feats_down_size);
-            Nearest_Points.resize(feats_down_size);
-            int  rematch_num = 0;
-            bool nearest_search_en = true; //
-
-            t2 = omp_get_wtime();
-            
-            /*** iterated state estimation ***/
-            double t_update_start = omp_get_wtime();
-            double solve_H_time = 0;
-            kf.update_iterated_dyn_share_modified(LASER_POINT_COV, solve_H_time);
-            state_point = kf.get_x();
-            euler_cur = SO3ToEuler(state_point.rot);
-            pos_lid = state_point.pos + state_point.rot * state_point.offset_T_L_I;
-            geoQuat.x = state_point.rot.coeffs()[0];
-            geoQuat.y = state_point.rot.coeffs()[1];
-            geoQuat.z = state_point.rot.coeffs()[2];
-            geoQuat.w = state_point.rot.coeffs()[3];
-
-            double t_update_end = omp_get_wtime();
-
-            /******* Publish odometry *******/
-            publish_odometry(pubOdomAftMapped);
-
-            /*** add the feature points to map kdtree ***/
-            t3 = omp_get_wtime();
-            map_incremental();
-            t5 = omp_get_wtime();
-            
-            /******* Publish points *******/
-            if (path_en)                         publish_path(pubPath);
-            if (scan_pub_en || pcd_save_en)      publish_frame_world(pubLaserCloudFull, *runtime_paths);
-            if (scan_pub_en && scan_body_pub_en) publish_frame_body(pubLaserCloudFull_body);
-            // publish_effect_world(pubLaserCloudEffect);
-            // publish_map(pubLaserCloudMap);
-
-            /*** Debug variables ***/
-            if (runtime_pos_log)
-            {
-                frame_num ++;
-                kdtree_size_end = ikdtree.size();
-                aver_time_consu = aver_time_consu * (frame_num - 1) / frame_num + (t5 - t0) / frame_num;
-                aver_time_icp = aver_time_icp * (frame_num - 1)/frame_num + (t_update_end - t_update_start) / frame_num;
-                aver_time_match = aver_time_match * (frame_num - 1)/frame_num + (match_time)/frame_num;
-                aver_time_incre = aver_time_incre * (frame_num - 1)/frame_num + (kdtree_incremental_time)/frame_num;
-                aver_time_solve = aver_time_solve * (frame_num - 1)/frame_num + (solve_time + solve_H_time)/frame_num;
-                aver_time_const_H_time = aver_time_const_H_time * (frame_num - 1)/frame_num + solve_time / frame_num;
-                T1[time_log_counter] = current_lidar_begin_time;
-                s_plot[time_log_counter] = t5 - t0;
-                s_plot2[time_log_counter] = feats_undistort->points.size();
-                s_plot3[time_log_counter] = kdtree_incremental_time;
-                s_plot4[time_log_counter] = kdtree_search_time;
-                s_plot5[time_log_counter] = kdtree_delete_counter;
-                s_plot6[time_log_counter] = kdtree_delete_time;
-                s_plot7[time_log_counter] = kdtree_size_st;
-                s_plot8[time_log_counter] = kdtree_size_end;
-                s_plot9[time_log_counter] = aver_time_consu;
-                s_plot10[time_log_counter] = add_point_size;
-                s_plot11[time_log_counter] =
-                    current_preprocessing_duration_seconds;
-                time_log_counter ++;
-                printf("[ mapping ]: time: IMU + Map + Input Downsample: %0.6f ave match: %0.6f ave solve: %0.6f  ave ICP: %0.6f  map incre: %0.6f ave total: %0.6f icp: %0.6f construct H: %0.6f \n",t1-t0,aver_time_match,aver_time_solve,t3-t1,t5-t3,aver_time_consu,aver_time_icp, aver_time_const_H_time);
-                ext_euler = SO3ToEuler(state_point.offset_R_L_I);
-                fout_out << setw(20) << current_lidar_begin_time - first_lidar_time << " " << euler_cur.transpose() << " " << state_point.pos.transpose()<< " " << ext_euler.transpose() << " "<<state_point.offset_T_L_I.transpose()<<" "<< state_point.vel.transpose() \
-                <<" "<<state_point.bg.transpose()<<" "<<state_point.ba.transpose()<<" "<<state_point.grav<<" "<<feats_undistort->points.size()<<endl;
-                dump_lio_state_to_log(fp);
-            }
-        }
-
-        status = ros::ok();
-        rate.sleep();
+  if (!pcl_wait_save->empty() && pcd_save_en) {
+    const std::string file_name = "scans.pcd";
+    const std::string all_points_dir =
+        runtime_paths->pcdFile(file_name);
+    pcl::PCDWriter pcd_writer;
+    if (pcd_writer.writeBinary(
+            all_points_dir, *pcl_wait_save) == 0) {
+      std::cout
+          << "current scan saved to "
+          << all_points_dir
+          << std::endl;
+    } else {
+      ROS_ERROR(
+          "Failed to save PCD to %s",
+          all_points_dir.c_str());
     }
+  }
 
-    /**************** save map ****************/
-    /* 1. make sure you have enough memories
-    /* 2. pcd save will largely influence the real-time performences **/
-    if (pcl_wait_save->size() > 0 && pcd_save_en)
-    {
-        string file_name = string("scans.pcd");
-        string all_points_dir = runtime_paths->pcdFile(file_name);
-        pcl::PCDWriter pcd_writer;
-        if (pcd_writer.writeBinary(all_points_dir, *pcl_wait_save) == 0)
-        {
-            cout << "current scan saved to " << all_points_dir << endl;
-        }
-        else
-        {
-            ROS_ERROR("Failed to save PCD to %s", all_points_dir.c_str());
-        }
+  fout_out.close();
+  fout_pre.close();
+  fout_dbg.close();
+  if (fp != nullptr) {
+    std::fclose(fp);
+  }
+
+  if (runtime_pos_log) {
+    std::vector<double> t;
+    std::vector<double> s_vec;
+    std::vector<double> s_vec2;
+    std::vector<double> s_vec3;
+    std::vector<double> s_vec5;
+    FILE *fp2;
+    const std::string log_dir =
+        runtime_paths->logFile("fast_lio_time_log.csv");
+    fp2 = std::fopen(log_dir.c_str(), "w");
+    if (fp2 == nullptr) {
+      ROS_ERROR(
+          "Cannot open runtime timing log '%s'",
+          log_dir.c_str());
+    } else {
+      fprintf(fp2,"time_stamp, total time, scan point size, incremental time, search time, delete size, delete time, tree size st, tree size end, add point size, preprocess time\n");
+      for (int i = 0; i < time_log_counter; ++i) {
+        fprintf(fp2,"%0.8f,%0.8f,%d,%0.8f,%0.8f,%d,%0.8f,%d,%d,%d,%0.8f\n",T1[i],s_plot[i],int(s_plot2[i]),s_plot3[i],s_plot4[i],int(s_plot5[i]),s_plot6[i],int(s_plot7[i]),int(s_plot8[i]), int(s_plot10[i]), s_plot11[i]);
+        t.push_back(T1[i]);
+        s_vec.push_back(s_plot9[i]);
+        s_vec2.push_back(s_plot3[i] + s_plot6[i]);
+        s_vec3.push_back(s_plot4[i]);
+        s_vec5.push_back(s_plot[i]);
+      }
+      std::fclose(fp2);
     }
+  }
 
-    fout_out.close();
-    fout_pre.close();
-    fout_dbg.close();
-    if (fp != nullptr)
-    {
-        fclose(fp);
-    }
-
-    if (runtime_pos_log)
-    {
-        vector<double> t, s_vec, s_vec2, s_vec3, s_vec4, s_vec5, s_vec6, s_vec7;    
-        FILE *fp2;
-        string log_dir = runtime_paths->logFile("fast_lio_time_log.csv");
-        fp2 = fopen(log_dir.c_str(),"w");
-        if (fp2 == nullptr)
-        {
-            ROS_ERROR(
-                "Cannot open runtime timing log '%s'",
-                log_dir.c_str());
-        }
-        else
-        {
-            fprintf(fp2,"time_stamp, total time, scan point size, incremental time, search time, delete size, delete time, tree size st, tree size end, add point size, preprocess time\n");
-            for (int i = 0;i<time_log_counter; i++){
-                fprintf(fp2,"%0.8f,%0.8f,%d,%0.8f,%0.8f,%d,%0.8f,%d,%d,%d,%0.8f\n",T1[i],s_plot[i],int(s_plot2[i]),s_plot3[i],s_plot4[i],int(s_plot5[i]),s_plot6[i],int(s_plot7[i]),int(s_plot8[i]), int(s_plot10[i]), s_plot11[i]);
-                t.push_back(T1[i]);
-                s_vec.push_back(s_plot9[i]);
-                s_vec2.push_back(s_plot3[i] + s_plot6[i]);
-                s_vec3.push_back(s_plot4[i]);
-                s_vec5.push_back(s_plot[i]);
-            }
-            fclose(fp2);
-        }
-    }
-
-    return runtime_fault_latched ? 1 : 0;
+  return runtime_fault_latched ? 1 : 0;
 }

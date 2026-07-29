@@ -1,0 +1,611 @@
+#include "mapping_engine.hpp"
+
+#include "imu_processor.hpp"
+#include "local_map.hpp"
+#include "mapping_math.hpp"
+#include "scan_to_map.hpp"
+
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+#include "mapping_engine_test_access.hpp"
+#endif
+
+#include <Eigen/Core>
+#include <omp.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <iterator>
+#include <stdexcept>
+#include <utility>
+
+namespace fast_lio {
+namespace core {
+namespace {
+
+// Reports whether one fixed array contains only finite values.
+template <std::size_t Size>
+bool valuesAreFinite(const std::array<double, Size>& values) {
+  return std::all_of(
+      values.begin(), values.end(),
+      [](double value) { return std::isfinite(value); });
+}
+
+// Reports whether the row-major extrinsic is a proper rotation.
+bool rotationIsValid(const std::array<double, 9>& values) {
+  if (!valuesAreFinite(values)) {
+    return false;
+  }
+  Eigen::Matrix3d rotation;
+  rotation <<
+      values[0], values[1], values[2],
+      values[3], values[4], values[5],
+      values[6], values[7], values[8];
+  return std::fabs(rotation.determinant() - 1.0) <= 1e-9 &&
+      (rotation.transpose() * rotation)
+          .isApprox(Eigen::Matrix3d::Identity(), 1e-9);
+}
+
+// Rejects invalid construction values before any algorithm owner is created.
+void validateConfig(const MappingConfig& config) {
+  const std::array<double, 9> scalars{
+      config.scan_voxel_leaf_size,
+      config.map_voxel_leaf_size,
+      config.local_map_cube_length,
+      config.detection_range,
+      config.field_of_view_degrees,
+      config.gyroscope_covariance,
+      config.accelerometer_covariance,
+      config.gyroscope_bias_covariance,
+      config.accelerometer_bias_covariance};
+  if (!valuesAreFinite(scalars) ||
+      !valuesAreFinite(config.lidar_to_imu_translation) ||
+      !rotationIsValid(config.lidar_to_imu_rotation) ||
+      config.scan_voxel_leaf_size <= 0.0 ||
+      config.map_voxel_leaf_size <= 0.0 ||
+      config.local_map_cube_length <= 0.0 ||
+      config.detection_range <= 0.0 ||
+      config.maximum_iterations <= 0 ||
+      config.gyroscope_covariance < 0.0 ||
+      config.accelerometer_covariance < 0.0 ||
+      config.gyroscope_bias_covariance < 0.0 ||
+      config.accelerometer_bias_covariance < 0.0) {
+    throw std::invalid_argument("invalid mapping configuration");
+  }
+}
+
+// Returns a validated configuration for use before any owner construction.
+MappingConfig checkedConfig(MappingConfig config) {
+  validateConfig(config);
+  return config;
+}
+
+// Copies one MTK three-component value into a fixed snapshot array.
+template <typename Vector>
+std::array<double, 3> vectorSnapshot(const Vector& vector) {
+  return {vector[0], vector[1], vector[2]};
+}
+
+// Copies one Eigen/MTK rotation into row-major snapshot order.
+template <typename Rotation>
+std::array<double, 9> rotationSnapshot(const Rotation& rotation) {
+  const Eigen::Matrix3d matrix = rotation.toRotationMatrix();
+  std::array<double, 9> result{};
+  for (int row = 0; row < 3; ++row) {
+    for (int column = 0; column < 3; ++column) {
+      result[static_cast<std::size_t>(row * 3 + column)] =
+          matrix(row, column);
+    }
+  }
+  return result;
+}
+
+// Copies the complete current IKFoM x/P without exposing its mutable types.
+MappingStateSnapshot stateSnapshot(const ImuFilter& filter) {
+  const state_ikfom& state = filter.get_x();
+  const ImuFilter::cov& covariance = filter.get_P();
+  MappingStateSnapshot result;
+  result.position = vectorSnapshot(state.pos);
+  result.rotation = rotationSnapshot(state.rot);
+  const auto orientation_coefficients = state.rot.coeffs();
+  result.orientation_quaternion = {
+      orientation_coefficients[0],
+      orientation_coefficients[1],
+      orientation_coefficients[2],
+      orientation_coefficients[3]};
+  result.extrinsic_rotation =
+      rotationSnapshot(state.offset_R_L_I);
+  const auto extrinsic_orientation_coefficients =
+      state.offset_R_L_I.coeffs();
+  result.extrinsic_orientation_quaternion = {
+      extrinsic_orientation_coefficients[0],
+      extrinsic_orientation_coefficients[1],
+      extrinsic_orientation_coefficients[2],
+      extrinsic_orientation_coefficients[3]};
+  result.extrinsic_translation =
+      vectorSnapshot(state.offset_T_L_I);
+  result.velocity = vectorSnapshot(state.vel);
+  result.gyroscope_bias = vectorSnapshot(state.bg);
+  result.accelerometer_bias = vectorSnapshot(state.ba);
+  result.gravity = vectorSnapshot(state.grav);
+  for (int row = 0; row < covariance.rows(); ++row) {
+    for (int column = 0; column < covariance.cols(); ++column) {
+      result.covariance[
+          static_cast<std::size_t>(row * covariance.cols() + column)] =
+          covariance(row, column);
+    }
+  }
+  return result;
+}
+
+// Copies one PCL cloud's small metadata into the result value boundary.
+MappingCloudMetadata cloudMetadata(const ImuPointCloud& cloud) {
+  MappingCloudMetadata result;
+  result.sequence = cloud.header.seq;
+  result.stamp = cloud.header.stamp;
+  result.frame_id = cloud.header.frame_id;
+  result.width = cloud.width;
+  result.height = cloud.height;
+  result.is_dense = cloud.is_dense;
+  for (std::size_t index = 0; index < 4; ++index) {
+    result.sensor_origin[index] =
+        cloud.sensor_origin_[static_cast<Eigen::Index>(index)];
+  }
+  result.sensor_orientation = {
+      cloud.sensor_orientation_.x(),
+      cloud.sensor_orientation_.y(),
+      cloud.sensor_orientation_.z(),
+      cloud.sensor_orientation_.w()};
+  return result;
+}
+
+// Forms one immutable contiguous view over engine-owned PCL storage.
+MappingPointCloudView cloudView(const ImuPointCloud& cloud) {
+  MappingPointCloudView result;
+  result.data = cloud.empty() ? nullptr : cloud.points.data();
+  result.size = cloud.size();
+  result.metadata = cloudMetadata(cloud);
+  return result;
+}
+
+// Recreates the fresh transformed-cloud metadata used by legacy publishers.
+void resetTransformedCloud(
+    std::size_t point_count,
+    ImuPointCloud& cloud) {
+  cloud.header = {};
+  cloud.sensor_origin_ = Eigen::Vector4f::Zero();
+  cloud.sensor_orientation_ = Eigen::Quaternionf::Identity();
+  cloud.is_dense = true;
+  cloud.resize(point_count);
+}
+
+// Transforms one complete LiDAR cloud with the legacy zeroed output fields.
+template <typename Transform>
+void transformCloud(
+    const ImuPointCloud& source,
+    const state_ikfom& state,
+    Transform transform,
+    ImuPointCloud& target) {
+  resetTransformedCloud(source.size(), target);
+  for (std::size_t index = 0; index < source.size(); ++index) {
+    target.points[index] = transform(source.points[index], state);
+  }
+}
+
+// Maps current IKFoM P into ROS pose covariance order without frame lag.
+std::array<double, 36> odometryCovariance(const ImuFilter& filter) {
+  const ImuFilter::cov& covariance = filter.get_P();
+  std::array<double, 36> result{};
+  for (int output_row = 0; output_row < 6; ++output_row) {
+    const int state_row =
+        output_row < 3 ? output_row + 3 : output_row - 3;
+    for (int output_column = 0;
+         output_column < 6;
+         ++output_column) {
+      const int state_column =
+          output_column < 3
+              ? output_column + 3
+              : output_column - 3;
+      result[static_cast<std::size_t>(
+          output_row * 6 + output_column)] =
+          covariance(state_row, state_column);
+    }
+  }
+  return result;
+}
+
+// Constructs one closed nonfault result without exposing stale point views.
+MappingResult nonfaultResult(MappingProcessStatus status) {
+  MappingResult result;
+  result.status = status;
+  result.fault = MappingFaultReason::kNone;
+  return result;
+}
+
+// Constructs one closed fault result without exposing normal output.
+MappingResult faultResult(MappingFaultReason reason) {
+  MappingResult result;
+  result.status = MappingProcessStatus::kFault;
+  result.fault = reason;
+  return result;
+}
+
+// Checks values that must fail before owned processor/filter/map mutation.
+MappingFaultReason preflightFault(
+    const MeasurementGroup& measurement,
+    double first_lidar_time_seconds) {
+  if (measurement.lidar == nullptr ||
+      !std::isfinite(first_lidar_time_seconds) ||
+      !std::isfinite(measurement.lidar_begin_time_seconds) ||
+      !std::isfinite(measurement.lidar_end_time_seconds) ||
+      measurement.lidar_begin_time_seconds >
+          measurement.lidar_end_time_seconds ||
+      first_lidar_time_seconds >
+          measurement.lidar_begin_time_seconds) {
+    return MappingFaultReason::kInvalidInput;
+  }
+  if (measurement.lidar->size() >
+      kMaximumMappingSourcePoints) {
+    return MappingFaultReason::kSourcePointCapacity;
+  }
+  return MappingFaultReason::kNone;
+}
+
+// Copies current local-map counts into one per-group result.
+void captureMapStatistics(
+    LocalMap& local_map,
+    MappingStatistics& statistics) {
+  const LocalMapStatistics map = local_map.statistics();
+  statistics.map_total_point_count = map.total_point_count;
+  statistics.map_valid_point_count = map.valid_point_count;
+}
+
+// Returns the current LiDAR origin in world coordinates.
+std::array<double, 3> lidarWorldPosition(
+    const state_ikfom& state) {
+  const Eigen::Vector3d position =
+      state.pos +
+      state.rot * state.offset_T_L_I;
+  return {position.x(), position.y(), position.z()};
+}
+
+}  // namespace
+
+/**
+ * Complete hidden owner set behind the synchronous mapping API.
+ *
+ * Declaration order keeps the borrowed ScanToMap map reference valid until
+ * the matcher is destroyed. No owned algorithm object crosses the API.
+ */
+class MappingEngine::Impl {
+ public:
+  // Validates config and initializes the owned filter/processor boundary.
+  explicit Impl(MappingConfig input_config)
+      : config(checkedConfig(std::move(input_config))),
+        local_map(
+            config.map_voxel_leaf_size,
+            config.local_map_cube_length,
+            config.detection_range),
+        scan_to_map(
+            local_map,
+            config.estimate_extrinsics) {
+    double limits[23];
+    std::fill(std::begin(limits), std::end(limits), 0.001);
+    filter.init_dyn_share(
+        get_f,
+        df_dx,
+        df_dw,
+        [this](
+            state_ikfom& state,
+            esekfom::dyn_share_datastruct<double>& data) {
+          scan_to_map.evaluate(state, data);
+        },
+        config.maximum_iterations,
+        limits);
+
+    Eigen::Matrix3d rotation;
+    rotation <<
+        config.lidar_to_imu_rotation[0],
+        config.lidar_to_imu_rotation[1],
+        config.lidar_to_imu_rotation[2],
+        config.lidar_to_imu_rotation[3],
+        config.lidar_to_imu_rotation[4],
+        config.lidar_to_imu_rotation[5],
+        config.lidar_to_imu_rotation[6],
+        config.lidar_to_imu_rotation[7],
+        config.lidar_to_imu_rotation[8];
+    const Eigen::Vector3d translation(
+        config.lidar_to_imu_translation[0],
+        config.lidar_to_imu_translation[1],
+        config.lidar_to_imu_translation[2]);
+    imu_processor.setExtrinsic(translation, rotation);
+    imu_processor.setGyroscopeCovariance(
+        Eigen::Vector3d::Constant(config.gyroscope_covariance));
+    imu_processor.setAccelerometerCovariance(
+        Eigen::Vector3d::Constant(config.accelerometer_covariance));
+    imu_processor.setGyroscopeBiasCovariance(
+        Eigen::Vector3d::Constant(
+            config.gyroscope_bias_covariance));
+    imu_processor.setAccelerometerBiasCovariance(
+        Eigen::Vector3d::Constant(
+            config.accelerometer_bias_covariance));
+    local_map.reserveFrameScratch(
+        kMaximumMappingSourcePoints);
+    local_map.reserveMapScratch(
+        kMaximumMappingSourcePoints);
+    scan_to_map.reserve(kMaximumMappingSourcePoints);
+    undistorted.points.reserve(kMaximumMappingSourcePoints);
+    undistorted_world.points.reserve(
+        kMaximumMappingSourcePoints);
+    undistorted_imu_body.points.reserve(
+        kMaximumMappingSourcePoints);
+  }
+
+  MappingConfig config;
+  ImuFilter filter;
+  ImuProcessor imu_processor;
+  LocalMap local_map;
+  ScanToMap scan_to_map;
+  ImuPointCloud undistorted;
+  ImuPointCloud undistorted_world;
+  ImuPointCloud undistorted_imu_body;
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+  bool fail_next_map_commit = false;
+#endif
+};
+
+// Constructs the hidden downstream owner set after validating configuration.
+MappingEngine::MappingEngine(MappingConfig config)
+    : impl_(std::make_unique<Impl>(std::move(config))) {}
+
+// Destroys hidden owners in their declared dependency order.
+MappingEngine::~MappingEngine() = default;
+
+// Processes exactly one group through the owned initialization/mapping state.
+MappingResult MappingEngine::process(
+    const MeasurementGroup& measurement,
+    double first_lidar_time_seconds) {
+  const double processing_started = omp_get_wtime();
+  const MappingFaultReason preflight =
+      preflightFault(measurement, first_lidar_time_seconds);
+  if (preflight != MappingFaultReason::kNone) {
+    return faultResult(preflight);
+  }
+
+  const ImuProcessResult imu_result =
+      impl_->imu_processor.process(
+          measurement,
+          impl_->filter,
+          impl_->undistorted);
+  if (imu_result.status == ImuProcessStatus::kFault) {
+    return faultResult(MappingFaultReason::kImuProcessing);
+  }
+  if (imu_result.status == ImuProcessStatus::kInitializing) {
+    MappingResult result =
+        nonfaultResult(MappingProcessStatus::kInitializing);
+    result.initialization_completed =
+        imu_result.initialization_completed;
+    return result;
+  }
+  if (!imu_result.processed_end_time_seconds.has_value() ||
+      *imu_result.processed_end_time_seconds !=
+          measurement.lidar_end_time_seconds) {
+    return faultResult(MappingFaultReason::kPropagationProof);
+  }
+
+  const MappingPropagationProof proof{
+      measurement.epoch_id,
+      measurement.lidar_begin_time_seconds,
+      measurement.lidar_end_time_seconds,
+      *imu_result.processed_end_time_seconds};
+  if (impl_->undistorted.empty()) {
+    MappingResult result =
+        nonfaultResult(MappingProcessStatus::kEmptyScan);
+    result.propagation = proof;
+    return result;
+  }
+
+  const state_ikfom propagated_state = impl_->filter.get_x();
+  const LocalMapUpdate map_update =
+      impl_->local_map.updateFieldOfView(
+          lidarWorldPosition(propagated_state));
+  impl_->scan_to_map.downsample(
+      impl_->undistorted,
+      impl_->config.scan_voxel_leaf_size);
+  const double downsample_finished = omp_get_wtime();
+
+  MappingStatistics statistics;
+  statistics.undistorted_point_count =
+      impl_->undistorted.size();
+  statistics.downsampled_point_count =
+      impl_->scan_to_map.downsampledBody().size();
+  statistics.deleted_point_count =
+      map_update.deleted_point_count;
+
+  const LocalMapStatistics before_map =
+      impl_->local_map.statistics();
+  statistics.map_total_point_count_before_update =
+      before_map.total_point_count;
+  statistics.map_valid_point_count_before_update =
+      before_map.valid_point_count;
+  if (!before_map.tree_initialized) {
+    const ImuPointCloud& world =
+        impl_->scan_to_map.transformDownsampledToWorld(
+            propagated_state);
+    const LocalMapInitializationStatus initialized =
+        impl_->local_map.initialize(world.points);
+    const MappingProcessStatus status =
+        initialized == LocalMapInitializationStatus::kInitialized
+            ? MappingProcessStatus::kMapInitialized
+            : MappingProcessStatus::kMapInitializationDeferred;
+    MappingResult result = nonfaultResult(status);
+    result.propagation = proof;
+    captureMapStatistics(impl_->local_map, statistics);
+    result.statistics = statistics;
+    return result;
+  }
+
+  if (impl_->scan_to_map.downsampledBody().size() <
+      static_cast<std::size_t>(
+          mapping::kNearestNeighborCount)) {
+    MappingResult result =
+        nonfaultResult(MappingProcessStatus::kTooFewPoints);
+    result.propagation = proof;
+    captureMapStatistics(impl_->local_map, statistics);
+    result.statistics = statistics;
+    return result;
+  }
+
+  MappingResult result =
+      nonfaultResult(MappingProcessStatus::kUpdated);
+  result.propagation = proof;
+  result.pre_update_state = stateSnapshot(impl_->filter);
+
+  double solve_time_seconds = 0.0;
+  const double update_started = omp_get_wtime();
+  impl_->filter.update_iterated_dyn_share_modified(
+      mapping::kLaserPointCovariance,
+      solve_time_seconds);
+  const double update_finished = omp_get_wtime();
+  result.post_update_state = stateSnapshot(impl_->filter);
+  result.current_odometry_covariance =
+      odometryCovariance(impl_->filter);
+
+  const state_ikfom updated_state = impl_->filter.get_x();
+  transformCloud(
+      impl_->undistorted,
+      updated_state,
+      transformLidarPointToWorld,
+      impl_->undistorted_world);
+  transformCloud(
+      impl_->undistorted,
+      updated_state,
+      transformLidarPointToImu,
+      impl_->undistorted_imu_body);
+
+  const bool ekf_initialized =
+      measurement.lidar_begin_time_seconds -
+          first_lidar_time_seconds >=
+      mapping::kInitializationDurationSeconds;
+  try {
+    const double map_commit_started = omp_get_wtime();
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+    if (impl_->fail_next_map_commit) {
+      impl_->fail_next_map_commit = false;
+      throw std::runtime_error(
+          "synthetic mapping commit failure");
+    }
+#endif
+    const LocalMapInsertion inserted =
+        impl_->scan_to_map.commitToMap(
+            updated_state,
+            ekf_initialized);
+    statistics.inserted_point_count =
+        inserted.insertedPointCount();
+    result.timings.map_incremental_seconds =
+        omp_get_wtime() - map_commit_started;
+  } catch (const std::exception&) {
+    MappingResult fault =
+        faultResult(MappingFaultReason::kMapCommit);
+    fault.propagation = proof;
+    const ScanToMapStatistics matcher =
+        impl_->scan_to_map.statistics();
+    fault.statistics.measurement_callback_count =
+        matcher.callback_count;
+    fault.statistics.no_effective_point_diagnostic_count =
+        matcher.no_effective_point_diagnostic_count;
+    return fault;
+  }
+
+  const ScanToMapStatistics matcher =
+      impl_->scan_to_map.statistics();
+  statistics.effective_point_count =
+      matcher.effective_point_count;
+  statistics.measurement_callback_count =
+      matcher.callback_count;
+  statistics.no_effective_point_diagnostic_count =
+      matcher.no_effective_point_diagnostic_count;
+  captureMapStatistics(impl_->local_map, statistics);
+
+  result.undistorted_lidar = cloudView(impl_->undistorted);
+  result.downsampled_lidar =
+      cloudView(impl_->scan_to_map.downsampledBody());
+  result.undistorted_world =
+      cloudView(impl_->undistorted_world);
+  result.downsampled_world =
+      cloudView(impl_->scan_to_map.downsampledWorld());
+  result.undistorted_imu_body =
+      cloudView(impl_->undistorted_imu_body);
+  result.logical_stages = {
+      MappingLogicalStage::kPreUpdateLog,
+      MappingLogicalStage::kMeasurementDiagnostics,
+      MappingLogicalStage::kCurrentOdometry,
+      MappingLogicalStage::kMapCommit,
+      MappingLogicalStage::kPathCloudPcdStatistics};
+  result.logical_stage_count = result.logical_stages.size();
+  result.output_eligible = true;
+  result.statistics = statistics;
+  result.timings.imu_and_downsample_seconds =
+      downsample_finished - processing_started;
+  result.timings.neighbor_search_seconds =
+      matcher.neighbor_search_duration_seconds;
+  result.timings.measurement_model_seconds =
+      matcher.measurement_model_duration_seconds;
+  result.timings.filter_solve_seconds =
+      solve_time_seconds;
+  result.timings.measurement_update_seconds =
+      update_finished - update_started;
+  result.timings.map_delete_seconds =
+      map_update.deletion_duration_seconds;
+  result.timings.total_seconds =
+      omp_get_wtime() - processing_started;
+  return result;
+}
+
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+// Arms one test-only exception at the late map-commit boundary.
+void MappingEngineTestAccess::failNextMapCommit(
+    MappingEngine& engine) {
+  engine.impl_->fail_next_map_commit = true;
+}
+
+// Reuses the production state copier for exact output-field fixtures.
+MappingStateSnapshot MappingEngineTestAccess::snapshotState(
+    const state_ikfom& state) {
+  ImuFilter filter;
+  state_ikfom copied_state = state;
+  filter.change_x(copied_state);
+  return stateSnapshot(filter);
+}
+
+// Reuses the production current-covariance mapper for frozen D3 fixtures.
+std::array<double, 36>
+MappingEngineTestAccess::snapshotOdometryCovariance(
+    const ImuFilter& filter) {
+  return odometryCovariance(filter);
+}
+#endif
+
+// Copies current state, local-map counts, and prewarmed matcher capacities.
+MappingEngineSnapshot MappingEngine::snapshot() const {
+  MappingEngineSnapshot result;
+  result.state = stateSnapshot(impl_->filter);
+  const LocalMapStatistics map = impl_->local_map.statistics();
+  result.map_initialized = map.tree_initialized;
+  result.map_total_point_count = map.total_point_count;
+  result.map_valid_point_count = map.valid_point_count;
+  const ScanToMapCapacities capacities =
+      impl_->scan_to_map.capacities();
+  result.world_point_capacity =
+      capacities.world_point_capacity;
+  result.neighbor_capacity =
+      capacities.neighbor_capacity;
+  result.normal_capacity =
+      capacities.normal_capacity;
+  result.effective_point_capacity =
+      capacities.effective_point_capacity;
+  return result;
+}
+
+}  // namespace core
+}  // namespace fast_lio

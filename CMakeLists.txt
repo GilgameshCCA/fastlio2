@@ -35,11 +35,30 @@ endif()
 
 find_package(Eigen3 3.1 REQUIRED)
 find_package(OpenMP REQUIRED COMPONENTS CXX)
+find_package(Threads REQUIRED)
 if(FAST_LIO_BUILD_ROS1)
   find_package(PCL 1.8 REQUIRED)
 else()
   find_package(PCL 1.8 REQUIRED COMPONENTS common filters)
 endif()
+
+include(ProcessorCount)
+ProcessorCount(FAST_LIO_PROCESSOR_COUNT)
+set(FAST_LIO_MP_PROC_NUM 1)
+set(FAST_LIO_MP_ENABLED OFF)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "(x86)|(X86)|(amd64)|(AMD64)")
+  if(FAST_LIO_PROCESSOR_COUNT GREATER 4)
+    set(FAST_LIO_MP_PROC_NUM 3)
+    set(FAST_LIO_MP_ENABLED ON)
+  elseif(FAST_LIO_PROCESSOR_COUNT GREATER 3)
+    set(FAST_LIO_MP_PROC_NUM 2)
+    set(FAST_LIO_MP_ENABLED ON)
+  endif()
+endif()
+
+message(STATUS "Current CPU architecture: ${CMAKE_SYSTEM_PROCESSOR}")
+message(STATUS "Processor count: ${FAST_LIO_PROCESSOR_COUNT}")
+message(STATUS "Cores used by OpenMP path: ${FAST_LIO_MP_PROC_NUM}")
 
 if(NOT TARGET fast_lio::pcl_common)
   add_library(fast_lio::pcl_common INTERFACE IMPORTED GLOBAL)
@@ -131,6 +150,46 @@ set_target_properties(fast_lio_core_imu PROPERTIES
 )
 fast_lio_enable_sanitizers(fast_lio_core_imu)
 
+add_library(fast_lio_core_mapping STATIC
+  src/core/local_map.cpp
+  src/core/mapping_engine.cpp
+  src/core/scan_to_map.cpp
+  include/ikd-Tree/ikd_Tree.cpp
+)
+target_compile_features(fast_lio_core_mapping PUBLIC cxx_std_17)
+target_include_directories(fast_lio_core_mapping
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/core>
+  PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ikd-Tree
+)
+target_link_libraries(fast_lio_core_mapping
+  PUBLIC
+    fast_lio_core_imu
+  PRIVATE
+    Eigen3::Eigen
+    fast_lio::pcl_common
+    OpenMP::OpenMP_CXX
+    ${PCL_LIBRARIES}
+    Threads::Threads
+)
+target_compile_definitions(fast_lio_core_mapping PRIVATE
+  MP_PROC_NUM=${FAST_LIO_MP_PROC_NUM}
+)
+if(FAST_LIO_MP_ENABLED)
+  target_compile_definitions(fast_lio_core_mapping PRIVATE MP_EN)
+endif()
+set_target_properties(fast_lio_core_mapping PROPERTIES
+  POSITION_INDEPENDENT_CODE ON
+)
+fast_lio_enable_sanitizers(fast_lio_core_mapping)
+if(FAST_LIO_BUILD_TESTS)
+  target_compile_definitions(fast_lio_core_mapping PRIVATE
+    FAST_LIO_MAPPING_ENGINE_TESTING
+  )
+endif()
+
 set(FAST_LIO_CMAKE_INSTALL_DIR
   "${CMAKE_INSTALL_LIBDIR}/cmake/fast_lio")
 install(TARGETS
@@ -171,12 +230,6 @@ if(FAST_LIO_BUILD_TESTS)
   if(NOT FAST_LIO_SHA256SUM_EXECUTABLE)
     message(FATAL_ERROR "sha256sum is required for fixture verification")
   endif()
-  find_program(FAST_LIO_PYTHON3_EXECUTABLE python3)
-  if(NOT FAST_LIO_PYTHON3_EXECUTABLE)
-    message(FATAL_ERROR "python3 is required for reference generation")
-  endif()
-  find_package(Threads REQUIRED)
-
   add_library(fast_lio_core_frontend_testable STATIC
     src/core/sensor_frontend.cpp
   )
@@ -252,58 +305,64 @@ if(FAST_LIO_BUILD_TESTS)
   )
   fast_lio_enable_sanitizers(imu_processor_test)
 
-  set(FAST_LIO_MAPPING_LEGACY_FUNCTIONS
-    "${CMAKE_CURRENT_BINARY_DIR}/mapping_legacy_functions.inc")
-  set(FAST_LIO_MAPPING_LEGACY_IKDTREE
-    "${CMAKE_CURRENT_BINARY_DIR}/mapping_legacy_ikd_tree.cpp")
-  add_custom_command(
-    OUTPUT
-      "${FAST_LIO_MAPPING_LEGACY_FUNCTIONS}"
-      "${FAST_LIO_MAPPING_LEGACY_IKDTREE}"
-    COMMAND
-      "${FAST_LIO_PYTHON3_EXECUTABLE}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/test/generate_mapping_legacy_reference.py"
-      --source "${CMAKE_CURRENT_SOURCE_DIR}/src/laserMapping.cpp"
-      --output "${FAST_LIO_MAPPING_LEGACY_FUNCTIONS}"
-      --ikdtree-source
-        "${CMAKE_CURRENT_SOURCE_DIR}/include/ikd-Tree/ikd_Tree.cpp"
-      --ikdtree-output "${FAST_LIO_MAPPING_LEGACY_IKDTREE}"
-    DEPENDS
-      "${CMAKE_CURRENT_SOURCE_DIR}/src/laserMapping.cpp"
-      "${CMAKE_CURRENT_SOURCE_DIR}/include/ikd-Tree/ikd_Tree.cpp"
-      "${CMAKE_CURRENT_SOURCE_DIR}/test/generate_mapping_legacy_reference.py"
-    VERBATIM
+  add_executable(mapping_engine_test
+    test/mapping_engine_test.cpp
+    test/mapping_engine_api_test.cpp
+    test/mapping_engine_process_test.cpp
+    test/mapping_fixture_support.cpp
+    test/imu_processor_fixture_cloud.cpp
+    test/imu_processor_fixture_data.cpp
+    test/imu_processor_fixture_filter.cpp
+    test/imu_processor_fixture_setup.cpp
+    test/mapping_iekf_test.cpp
+    test/mapping_local_map_long_run_test.cpp
+    test/mapping_local_map_test.cpp
+    test/mapping_math_test.cpp
+    test/mapping_math_odr_probe.cpp
+    test/mapping_scan_to_map_test.cpp
+    test/sensor_frontend_fixture_data.cpp
   )
-  add_executable(mapping_legacy_reference EXCLUDE_FROM_ALL
-    test/mapping_legacy_reference.cpp
-    "${FAST_LIO_MAPPING_LEGACY_FUNCTIONS}"
-    "${FAST_LIO_MAPPING_LEGACY_IKDTREE}"
+  target_compile_definitions(mapping_engine_test PRIVATE
+    FAST_LIO_SHA256SUM_EXECUTABLE="${FAST_LIO_SHA256SUM_EXECUTABLE}"
+    FAST_LIO_MAPPING_ENGINE_TESTING
+    FAST_LIO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
   )
-  set_source_files_properties(
-    "${FAST_LIO_MAPPING_LEGACY_FUNCTIONS}"
-    PROPERTIES HEADER_FILE_ONLY TRUE
+  target_include_directories(mapping_engine_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core
   )
-  target_compile_definitions(mapping_legacy_reference PRIVATE
-    MP_PROC_NUM=1
-    PCL_NO_PRECOMPILE
+  target_link_libraries(mapping_engine_test PRIVATE
+    fast_lio_core_mapping
   )
-  target_compile_options(mapping_legacy_reference PRIVATE
-    -O3
-    -fexceptions
-  )
-  target_include_directories(mapping_legacy_reference PRIVATE
-    "${CMAKE_CURRENT_BINARY_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/ikd-Tree"
-  )
-  target_link_libraries(mapping_legacy_reference PRIVATE
-    fast_lio_ikfom_headers
-    fast_lio::pcl_common
-    OpenMP::OpenMP_CXX
-    ${PCL_LIBRARIES}
-    Threads::Threads
-  )
-  fast_lio_enable_sanitizers(mapping_legacy_reference)
+  fast_lio_enable_sanitizers(mapping_engine_test)
+
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"
+     AND NOT FAST_LIO_ENABLE_SANITIZERS)
+    add_executable(mapping_engine_tsan_probe EXCLUDE_FROM_ALL
+      test/mapping_engine_tsan_probe.cpp
+      src/core/local_map.cpp
+      include/ikd-Tree/ikd_Tree.cpp
+    )
+    target_include_directories(mapping_engine_tsan_probe PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/core
+      ${CMAKE_CURRENT_SOURCE_DIR}/include
+      ${CMAKE_CURRENT_SOURCE_DIR}/include/ikd-Tree
+    )
+    target_link_libraries(mapping_engine_tsan_probe PRIVATE
+      Eigen3::Eigen
+      fast_lio::pcl_common
+      OpenMP::OpenMP_CXX
+      ${PCL_LIBRARIES}
+      Threads::Threads
+    )
+    target_compile_options(mapping_engine_tsan_probe PRIVATE
+      -fsanitize=thread
+      -fno-omit-frame-pointer
+    )
+    target_link_options(mapping_engine_tsan_probe PRIVATE
+      -fsanitize=thread
+      -fno-omit-frame-pointer
+    )
+  endif()
 
   if(NOT FAST_LIO_BUILD_ROS1)
     add_test(NAME mid360_preprocessor_test
@@ -319,11 +378,18 @@ if(FAST_LIO_BUILD_TESTS)
     add_test(NAME imu_processor_test
       COMMAND imu_processor_test
     )
+    add_test(NAME mapping_engine_test
+      COMMAND mapping_engine_test
+    )
     set_tests_properties(
       sensor_frontend_test
       imu_processor_test
       PROPERTIES WORKING_DIRECTORY
         ${CMAKE_CURRENT_SOURCE_DIR}/test/data/sensor_frontend
+    )
+    set_tests_properties(mapping_engine_test PROPERTIES
+      WORKING_DIRECTORY
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/data/mapping_engine
     )
   endif()
 endif()
@@ -333,7 +399,6 @@ if(FAST_LIO_BUILD_ROS1)
   find_path(MATPLOTLIB_CPP_INCLUDE_DIRS "matplotlibcpp.h"
     HINTS ${CMAKE_CURRENT_SOURCE_DIR}/include
   )
-  find_package(Threads REQUIRED)
   find_package(Boost REQUIRED COMPONENTS filesystem system)
   find_package(catkin REQUIRED COMPONENTS
     geometry_msgs
@@ -443,6 +508,7 @@ if(FAST_LIO_BUILD_ROS1)
     PUBLIC
       fast_lio_core_frontend
       fast_lio_core_imu
+      fast_lio_core_mapping
     PRIVATE
       fast_lio_ros1_mid360_adapter
   )
@@ -496,6 +562,7 @@ if(FAST_LIO_BUILD_ROS1)
     )
     target_link_libraries(ros1_frontend_pipeline_test PRIVATE
       fast_lio_core_frontend
+      fast_lio_core_mapping
       fast_lio_ros1_frontend_pipeline
       fast_lio_ros1_imu_adapter
       fast_lio_ros1_mid360_adapter
@@ -504,27 +571,8 @@ if(FAST_LIO_BUILD_ROS1)
 
   endif()
 
-  include(ProcessorCount)
-  ProcessorCount(FAST_LIO_PROCESSOR_COUNT)
-  set(FAST_LIO_MP_PROC_NUM 1)
-  set(FAST_LIO_MP_ENABLED OFF)
-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "(x86)|(X86)|(amd64)|(AMD64)")
-    if(FAST_LIO_PROCESSOR_COUNT GREATER 4)
-      set(FAST_LIO_MP_PROC_NUM 3)
-      set(FAST_LIO_MP_ENABLED ON)
-    elseif(FAST_LIO_PROCESSOR_COUNT GREATER 3)
-      set(FAST_LIO_MP_PROC_NUM 2)
-      set(FAST_LIO_MP_ENABLED ON)
-    endif()
-  endif()
-
-  message(STATUS "Current CPU architecture: ${CMAKE_SYSTEM_PROCESSOR}")
-  message(STATUS "Processor count: ${FAST_LIO_PROCESSOR_COUNT}")
-  message(STATUS "Cores used by OpenMP path: ${FAST_LIO_MP_PROC_NUM}")
-
   add_executable(fastlio_mapping
     src/laserMapping.cpp
-    include/ikd-Tree/ikd_Tree.cpp
   )
   add_dependencies(fastlio_mapping
     ${${PROJECT_NAME}_EXPORTED_TARGETS}
@@ -532,32 +580,26 @@ if(FAST_LIO_BUILD_ROS1)
   )
   target_include_directories(fastlio_mapping PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${catkin_INCLUDE_DIRS}
     ${EIGEN3_INCLUDE_DIR}
     ${PCL_INCLUDE_DIRS}
     ${PYTHON_INCLUDE_DIRS}
     ${MATPLOTLIB_CPP_INCLUDE_DIRS}
   )
-  target_compile_definitions(fastlio_mapping PRIVATE
-    MP_PROC_NUM=${FAST_LIO_MP_PROC_NUM}
-  )
-  if(FAST_LIO_MP_ENABLED)
-    target_compile_definitions(fastlio_mapping PRIVATE MP_EN)
-  endif()
   target_compile_options(fastlio_mapping PRIVATE
     -O3
     -fexceptions
   )
   target_link_libraries(fastlio_mapping PRIVATE
+    fast_lio_core_mapping
     fast_lio_ros1_frontend_pipeline
     fast_lio_ros1_imu_adapter
     fast_lio_ros1_mid360_adapter
     fast_lio_ros1_runtime_paths
-    OpenMP::OpenMP_CXX
     ${catkin_LIBRARIES}
     ${PCL_LIBRARIES}
     ${PYTHON_LIBRARIES}
-    Threads::Threads
   )
   if(FAST_LIO_BUILD_TESTS)
     # Registers one existing test command with catkin's xUnit pipeline.

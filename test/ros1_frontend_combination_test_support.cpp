@@ -43,14 +43,35 @@ livox_ros_driver::CustomMsg makeLidarMessage(
   message.header.stamp = makeRosTime(timestamp_nanoseconds);
   message.points.resize(source_point_count);
   message.point_num = static_cast<std::uint32_t>(source_point_count);
-  if (source_point_count >= kNormalLidarSourcePoints) {
+  if (source_point_count == kNormalLidarSourcePoints) {
     livox_ros_driver::CustomPoint& point = message.points[1];
     point.x = 1.0F;
     point.tag = 0;
     point.line = 0;
     point.offset_time = 0;
+  } else if (source_point_count >= kMappingLidarSourcePoints) {
+    for (std::size_t index = 1; index < source_point_count; ++index) {
+      livox_ros_driver::CustomPoint& point = message.points[index];
+      const std::size_t plane_index = index - 1;
+      point.x = static_cast<float>(
+          static_cast<int>(plane_index % 3) - 1);
+      point.y = static_cast<float>(
+          static_cast<int>((plane_index / 3) % 3) - 1);
+      point.z = 1.0F + static_cast<float>(plane_index / 9);
+      point.reflectivity = static_cast<std::uint8_t>(plane_index);
+      point.tag = 0;
+      point.line = 0;
+      point.offset_time = 0;
+    }
   }
   return message;
+}
+
+// Returns the fixed production mapping configuration used by combinations.
+core::MappingConfig makeMappingConfig() {
+  core::MappingConfig config;
+  config.scan_voxel_leaf_size = 0.25;
+  return config;
 }
 
 // Builds one finite or deliberately non-finite ROS IMU message.
@@ -159,7 +180,8 @@ void require(bool condition, const std::string& message) {
 CombinationFixture::CombinationFixture(
     core::SensorFrontendConfig config)
     : config_(std::move(config)),
-      frontend_(config_) {
+      frontend_(config_),
+      mapping_engine_(makeMappingConfig()) {
   initializeFilter(filter_);
 }
 
@@ -238,6 +260,25 @@ ros1::ProcessAction CombinationFixture::coordinateProcess(
       state_, measurement, result);
 }
 
+// Processes one group through the complete production MappingEngine.
+core::MappingResult CombinationFixture::processMapping(
+    const core::MeasurementGroup& measurement) {
+  const auto snapshot = state_.snapshot();
+  require(
+      snapshot.first_lidar_time_seconds.has_value(),
+      "mapping process has no first-LiDAR time");
+  return mapping_engine_.process(
+      measurement, *snapshot.first_lidar_time_seconds);
+}
+
+// Coordinates one real or deliberately corrupted mapping-engine result.
+ros1::ProcessAction CombinationFixture::coordinateMapping(
+    const core::MeasurementGroup& measurement,
+    const core::MappingResult& result) {
+  return ros1::coordinateMappingResult(
+      state_, measurement, result);
+}
+
 // Returns the exact production configuration used by this fixture.
 const core::SensorFrontendConfig& CombinationFixture::config() const {
   return config_;
@@ -281,6 +322,16 @@ CoordinatedProcessResult processReady(
   core::ImuProcessResult result = fixture.process(measurement);
   const ros1::ProcessAction action =
       fixture.coordinateProcess(measurement, result);
+  return {std::move(result), action};
+}
+
+// Runs MappingEngine and immediately applies production result handling.
+CoordinatedMappingResult processMappingReady(
+    CombinationFixture& fixture,
+    const core::MeasurementGroup& measurement) {
+  core::MappingResult result = fixture.processMapping(measurement);
+  const ros1::ProcessAction action =
+      fixture.coordinateMapping(measurement, result);
   return {std::move(result), action};
 }
 
