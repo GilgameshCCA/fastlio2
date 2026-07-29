@@ -38,7 +38,7 @@ find_package(OpenMP REQUIRED COMPONENTS CXX)
 if(FAST_LIO_BUILD_ROS1)
   find_package(PCL 1.8 REQUIRED)
 else()
-  find_package(PCL 1.8 REQUIRED COMPONENTS common)
+  find_package(PCL 1.8 REQUIRED COMPONENTS common filters)
 endif()
 
 if(NOT TARGET fast_lio::pcl_common)
@@ -171,6 +171,11 @@ if(FAST_LIO_BUILD_TESTS)
   if(NOT FAST_LIO_SHA256SUM_EXECUTABLE)
     message(FATAL_ERROR "sha256sum is required for fixture verification")
   endif()
+  find_program(FAST_LIO_PYTHON3_EXECUTABLE python3)
+  if(NOT FAST_LIO_PYTHON3_EXECUTABLE)
+    message(FATAL_ERROR "python3 is required for reference generation")
+  endif()
+  find_package(Threads REQUIRED)
 
   add_library(fast_lio_core_frontend_testable STATIC
     src/core/sensor_frontend.cpp
@@ -246,6 +251,59 @@ if(FAST_LIO_BUILD_TESTS)
     fast_lio_core_imu
   )
   fast_lio_enable_sanitizers(imu_processor_test)
+
+  set(FAST_LIO_MAPPING_LEGACY_FUNCTIONS
+    "${CMAKE_CURRENT_BINARY_DIR}/mapping_legacy_functions.inc")
+  set(FAST_LIO_MAPPING_LEGACY_IKDTREE
+    "${CMAKE_CURRENT_BINARY_DIR}/mapping_legacy_ikd_tree.cpp")
+  add_custom_command(
+    OUTPUT
+      "${FAST_LIO_MAPPING_LEGACY_FUNCTIONS}"
+      "${FAST_LIO_MAPPING_LEGACY_IKDTREE}"
+    COMMAND
+      "${FAST_LIO_PYTHON3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/test/generate_mapping_legacy_reference.py"
+      --source "${CMAKE_CURRENT_SOURCE_DIR}/src/laserMapping.cpp"
+      --output "${FAST_LIO_MAPPING_LEGACY_FUNCTIONS}"
+      --ikdtree-source
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/ikd-Tree/ikd_Tree.cpp"
+      --ikdtree-output "${FAST_LIO_MAPPING_LEGACY_IKDTREE}"
+    DEPENDS
+      "${CMAKE_CURRENT_SOURCE_DIR}/src/laserMapping.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/include/ikd-Tree/ikd_Tree.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/test/generate_mapping_legacy_reference.py"
+    VERBATIM
+  )
+  add_executable(mapping_legacy_reference EXCLUDE_FROM_ALL
+    test/mapping_legacy_reference.cpp
+    "${FAST_LIO_MAPPING_LEGACY_FUNCTIONS}"
+    "${FAST_LIO_MAPPING_LEGACY_IKDTREE}"
+  )
+  set_source_files_properties(
+    "${FAST_LIO_MAPPING_LEGACY_FUNCTIONS}"
+    PROPERTIES HEADER_FILE_ONLY TRUE
+  )
+  target_compile_definitions(mapping_legacy_reference PRIVATE
+    MP_PROC_NUM=1
+    PCL_NO_PRECOMPILE
+  )
+  target_compile_options(mapping_legacy_reference PRIVATE
+    -O3
+    -fexceptions
+  )
+  target_include_directories(mapping_legacy_reference PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/ikd-Tree"
+  )
+  target_link_libraries(mapping_legacy_reference PRIVATE
+    fast_lio_ikfom_headers
+    fast_lio::pcl_common
+    OpenMP::OpenMP_CXX
+    ${PCL_LIBRARIES}
+    Threads::Threads
+  )
+  fast_lio_enable_sanitizers(mapping_legacy_reference)
 
   if(NOT FAST_LIO_BUILD_ROS1)
     add_test(NAME mid360_preprocessor_test

@@ -1,0 +1,559 @@
+{
+  "schema_version": 1,
+  "planning_baseline": "e780358802570641fdc8cfe1e3c03ad7e95429fe",
+  "oracle_stabilization": {
+    "D3-10": "resize only two effective-point scratch buffers before indexed writes",
+    "D3-11": "listed only as d3_contract_only; current covariance is an approved visible difference",
+    "D3-12": "release replaced/final STATIC_ROOT_NODE sentinels only"
+  },
+  "fixture_format": {
+    "encoding": "UTF-8",
+    "line_endings": "LF",
+    "locale": "C",
+    "float_format": "scientific max_digits10",
+    "sha256_excludes": [
+      "SHA256SUMS"
+    ]
+  },
+  "files": {
+    "input": [
+      "normal_equivalence_input.json",
+      "normal_equivalence_input.tsv"
+    ],
+    "legacy_expected": [
+      "legacy_equivalence_expected.tsv",
+      "legacy_control_flow_expected.tsv"
+    ],
+    "contract_expected": [
+      "d3_contract_expected.tsv"
+    ],
+    "source_characterization": [
+      "legacy_characterization.json"
+    ]
+  },
+  "comparison_fields": {
+    "integer_boolean_string_and_order": {
+      "mode": "exact"
+    },
+    "point_and_cloud_float": {
+      "unit": "metre_or_source_field",
+      "absolute": 1e-06,
+      "relative": 1e-06
+    },
+    "squared_neighbor_distance": {
+      "unit": "metre_squared",
+      "absolute": 1e-06,
+      "relative": 1e-06
+    },
+    "plane_residual_weight_h_hx": {
+      "unit": "formula_native",
+      "absolute": 1e-06,
+      "relative": 1e-06
+    },
+    "state_rotation_and_translation": {
+      "unit": "SI_or_radian",
+      "absolute": 1e-09,
+      "relative": 1e-09
+    },
+    "covariance": {
+      "unit": "state_component_product",
+      "absolute": 1e-09,
+      "relative": 1e-09
+    }
+  },
+  "ordering": {
+    "reference_harness_openmp_threads": 1,
+    "production_openmp_contract": "same per-index values and compression order; wall-clock scheduling excluded",
+    "ikdtree_query_order": "exact",
+    "whole_tree_serialization": "canonical point-field sort"
+  },
+  "cases": [
+    {
+      "id": "imu_exact_propagation",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_control_flow_expected.tsv",
+      "expected_prefixes": [
+        "imu_exact_propagation"
+      ],
+      "coverage": [
+        "imu_exact_propagation"
+      ]
+    },
+    {
+      "id": "transform_nonidentity",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "transform_direct",
+        "transform_global",
+        "transform_world_cloud",
+        "transform_body_cloud",
+        "transform_pose"
+      ],
+      "coverage": [
+        "output_transform",
+        "pose_quaternion"
+      ]
+    },
+    {
+      "id": "scan_below_five",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "downsample_below_five"
+      ],
+      "coverage": [
+        "scan_below_five",
+        "pcl_metadata"
+      ]
+    },
+    {
+      "id": "scan_equal_five",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "downsample_equal_five"
+      ],
+      "coverage": [
+        "scan_equal_five",
+        "pcl_metadata"
+      ]
+    },
+    {
+      "id": "scan_ordinary",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "downsample_ordinary"
+      ],
+      "coverage": [
+        "scan_ordinary",
+        "pcl_metadata"
+      ]
+    },
+    {
+      "id": "scan_near_capacity",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "downsample_near_capacity"
+      ],
+      "coverage": [
+        "scan_near_capacity",
+        "pcl_metadata"
+      ]
+    },
+    {
+      "id": "tree_sequence",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "tree_build",
+        "tree_query",
+        "tree_deleted",
+        "tree_after_delete",
+        "tree_add_return",
+        "tree_after_add"
+      ],
+      "coverage": [
+        "neighbor_order_distance",
+        "tree_build_delete_insert"
+      ]
+    },
+    {
+      "id": "local_initialize",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "local_initialize"
+      ],
+      "coverage": [
+        "map_unbuilt",
+        "local_map_initialize"
+      ]
+    },
+    {
+      "id": "local_no_move",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "local_no_move"
+      ],
+      "coverage": [
+        "map_built_no_move"
+      ]
+    },
+    {
+      "id": "local_single_axis",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "local_single_axis"
+      ],
+      "coverage": [
+        "local_map_single_axis"
+      ]
+    },
+    {
+      "id": "local_multi_axis",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "local_multi_axis"
+      ],
+      "coverage": [
+        "local_map_multi_axis"
+      ]
+    },
+    {
+      "id": "local_round_trip",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "local_round_trip_out",
+        "local_round_trip_home"
+      ],
+      "coverage": [
+        "local_map_continuous_round_trip"
+      ]
+    },
+    {
+      "id": "measurement_neighbor_insufficient",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "measurement_neighbor_insufficient"
+      ],
+      "coverage": [
+        "neighbor_insufficient",
+        "selection_flag"
+      ]
+    },
+    {
+      "id": "measurement_distance_reject",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "measurement_distance_reject"
+      ],
+      "coverage": [
+        "neighbor_distance_reject",
+        "plane_residual_weight"
+      ]
+    },
+    {
+      "id": "measurement_plane_reject",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "measurement_plane_reject"
+      ],
+      "coverage": [
+        "plane_fit_reject",
+        "plane_residual_weight"
+      ]
+    },
+    {
+      "id": "measurement_weight_reject",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "measurement_weight_reject"
+      ],
+      "coverage": [
+        "residual_weight_reject",
+        "plane_residual_weight"
+      ]
+    },
+    {
+      "id": "measurement_valid_extrinsic_on",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "measurement_valid_extrinsic_on"
+      ],
+      "coverage": [
+        "valid_plane",
+        "extrinsic_on",
+        "h_and_hx"
+      ]
+    },
+    {
+      "id": "measurement_valid_extrinsic_off",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "measurement_valid_extrinsic_off"
+      ],
+      "coverage": [
+        "valid_plane",
+        "extrinsic_off",
+        "h_and_hx"
+      ]
+    },
+    {
+      "id": "iekf_single_call",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "iekf_single_call"
+      ],
+      "coverage": [
+        "iekf_single_model_call",
+        "complete_x_p"
+      ]
+    },
+    {
+      "id": "iekf_converged",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "iekf_converged"
+      ],
+      "coverage": [
+        "iekf_multiple_model_calls",
+        "iekf_converged",
+        "complete_x_p"
+      ]
+    },
+    {
+      "id": "iekf_max_iterations",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "iekf_max_iterations"
+      ],
+      "coverage": [
+        "iekf_max_iterations",
+        "complete_x_p"
+      ]
+    },
+    {
+      "id": "iekf_no_effective",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "iekf_no_effective"
+      ],
+      "coverage": [
+        "iekf_no_effective_diagnostic",
+        "complete_x_p"
+      ]
+    },
+    {
+      "id": "incremental_downsample",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "incremental_downsample"
+      ],
+      "coverage": [
+        "insertion_downsample"
+      ]
+    },
+    {
+      "id": "incremental_no_downsample",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_equivalence_expected.tsv",
+      "expected_prefixes": [
+        "incremental_no_downsample"
+      ],
+      "coverage": [
+        "insertion_no_downsample"
+      ]
+    },
+    {
+      "id": "map_unbuilt_below_five",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_control_flow_expected.tsv",
+      "expected_prefixes": [
+        "map_unbuilt_below_five"
+      ],
+      "coverage": [
+        "map_unbuilt",
+        "scan_below_five"
+      ]
+    },
+    {
+      "id": "map_unbuilt_equal_five",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_control_flow_expected.tsv",
+      "expected_prefixes": [
+        "map_unbuilt_equal_five"
+      ],
+      "coverage": [
+        "map_unbuilt",
+        "scan_equal_five"
+      ]
+    },
+    {
+      "id": "map_unbuilt_build",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_control_flow_expected.tsv",
+      "expected_prefixes": [
+        "map_unbuilt_build"
+      ],
+      "coverage": [
+        "map_unbuilt",
+        "map_initial_build"
+      ]
+    },
+    {
+      "id": "map_built_below_five",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_control_flow_expected.tsv",
+      "expected_prefixes": [
+        "map_built_below_five"
+      ],
+      "coverage": [
+        "map_built",
+        "scan_below_five"
+      ]
+    },
+    {
+      "id": "map_built_success",
+      "oracle_kind": "legacy_equivalence",
+      "input_file": "normal_equivalence_input.json",
+      "expected_file": "legacy_control_flow_expected.tsv",
+      "expected_prefixes": [
+        "map_built_success"
+      ],
+      "coverage": [
+        "legacy_frame_stage_order"
+      ]
+    },
+    {
+      "id": "d3_success_atomic",
+      "oracle_kind": "d3_contract_only",
+      "decision_ids": [
+        "D3-5",
+        "D3-9"
+      ],
+      "expected_file": "d3_contract_expected.tsv",
+      "expected_prefixes": [
+        "d3_success_atomic"
+      ],
+      "coverage": [
+        "success_atomicity",
+        "logical_event_order"
+      ]
+    },
+    {
+      "id": "d3_precheck_fault",
+      "oracle_kind": "d3_contract_only",
+      "decision_ids": [
+        "D3-5",
+        "D3-9"
+      ],
+      "expected_file": "d3_contract_expected.tsv",
+      "expected_prefixes": [
+        "d3_precheck_fault"
+      ],
+      "coverage": [
+        "precheck_fault_strong_guarantee"
+      ]
+    },
+    {
+      "id": "d3_late_fault",
+      "oracle_kind": "d3_contract_only",
+      "decision_ids": [
+        "D3-5",
+        "D3-9"
+      ],
+      "expected_file": "d3_contract_expected.tsv",
+      "expected_prefixes": [
+        "d3_late_fault"
+      ],
+      "coverage": [
+        "late_fault_output_suppression"
+      ]
+    },
+    {
+      "id": "d3_scratch",
+      "oracle_kind": "d3_contract_only",
+      "decision_ids": [
+        "D3-10"
+      ],
+      "expected_file": "d3_contract_expected.tsv",
+      "expected_prefixes": [
+        "d3_scratch"
+      ],
+      "coverage": [
+        "scratch_logical_size"
+      ]
+    },
+    {
+      "id": "d3_current_covariance",
+      "oracle_kind": "d3_contract_only",
+      "decision_ids": [
+        "D3-11"
+      ],
+      "expected_file": "d3_contract_expected.tsv",
+      "expected_prefixes": [
+        "d3_current_covariance",
+        "d3_current_covariance_iekf_single_call",
+        "d3_current_covariance_iekf_converged",
+        "d3_current_covariance_iekf_max_iterations"
+      ],
+      "coverage": [
+        "current_odometry_covariance"
+      ]
+    },
+    {
+      "id": "d3_static_root",
+      "oracle_kind": "d3_contract_only",
+      "decision_ids": [
+        "D3-12"
+      ],
+      "expected_file": "d3_contract_expected.tsv",
+      "expected_prefixes": [
+        "d3_static_root"
+      ],
+      "coverage": [
+        "static_root_ownership"
+      ]
+    },
+    {
+      "id": "d3_result_view",
+      "oracle_kind": "d3_contract_only",
+      "decision_ids": [
+        "D3-4"
+      ],
+      "expected_file": "d3_contract_expected.tsv",
+      "expected_prefixes": [
+        "d3_result_view"
+      ],
+      "coverage": [
+        "result_view_lifetime"
+      ]
+    }
+  ]
+}

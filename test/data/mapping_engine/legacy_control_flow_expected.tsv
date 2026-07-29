@@ -1,0 +1,20 @@
+imu_exact_propagation	process_action	ready
+imu_exact_propagation	processor_end_time_relation	exact_equal_lidar_end_time
+imu_exact_propagation	mapping_entry_eligible	1
+map_unbuilt_below_five	map_build	0
+map_unbuilt_below_five	measurement_update	0
+map_unbuilt_below_five	success_output	0
+map_unbuilt_equal_five	map_build	0
+map_unbuilt_equal_five	measurement_update	0
+map_unbuilt_equal_five	success_output	0
+map_unbuilt_build	map_build	1
+map_unbuilt_build	measurement_update	0
+map_unbuilt_build	success_output	0
+map_built_below_five	map_build	0
+map_built_below_five	measurement_update	0
+map_built_below_five	success_output	0
+map_built_success	legacy_stage	0	pre_update_log
+map_built_success	legacy_stage	1	iekf_measurement_diagnostics
+map_built_success	legacy_stage	2	post_update_odometry_publish
+map_built_success	legacy_stage	3	map_incremental
+map_built_success	legacy_stage	4	path_cloud_pcd_statistics
