@@ -13,38 +13,38 @@
 阶段记录见[已归档二期任务](重构文档/重构执行文档/归档/二期重构任务.md)
 和[已归档二期复审修复任务](重构文档/重构执行文档/归档/二期复审修复任务.md)。
 
+用户已选择三期“方案 A：同步式下游算法核心化”，并于 2026-07-29 确认
+D3-2 至 D3-9 全部采用任务书推荐方案，同时预授权 V10b 通过后的最终机械
+操作。任务、范围、已确认决策和验收要求见
+[三期重构任务](重构文档/重构执行文档/三期重构任务.md)。三期继续保留
+ROS 1 回归入口，不引入 ROS 2、核心调度/发布线程或异步输出；ikd-Tree
+既有内部重建线程及其时序语义保持。D3-5/D3-9 联合采用成功输出原子性
+优先的方案 A：核心保留更新前日志和 IEKF 诊断逻辑事件，地图成功后 ROS
+再按逻辑顺序写成功帧日志并发布；fault 只输出已发生诊断和终止诊断并锁存
+X。当前尚未修改生产代码，下一步先建立下游稳定参考。
+
 ## 最近交付
 
-- 删除 `ImuProcessor` 中不参与初始化、预测或去畸变的首帧 LiDAR 时间
-  setter、成员、有限性检查和测试镜像；首帧时间仍由 ROS 协调状态保存。
-- `MeasurementStatus` 收窄为 `kReady/kNotReady`；处理器真实的
-  `initializing/propagated_to_end/fault` 三态保持不变。
-- `EpochCoordinatorState` 的 durable/pending 字段全部私有化；节点和测试
-  只能取得不包含 pending 事件的 durable 值快照，状态变化仍只走生产函数。
-- `fast_lio::core_frontend` 及其安装 package 不再传播 OpenMP；内部
-  IKFoM/IMU 与 ROS 节点仍保留真实 OpenMP 依赖。
-- 点云/IMU 复制优化、`0.020001 s` IMU 间隔和 ROS subscriber 队列
-  `200000` 均未修改：前者需要先建立真实帧性能基线，后两者需要真实时间戳
-  抖动和积压证据。
-
-四项固定默认容量仍为 queued+pending `20` 帧、单帧 `80000` source
-points、queued+pending `400000` source points、队列 `1000` 条 IMU，
-全部 inclusive 且不新增 ROS 参数。
+- 任务 0.1 已确认三期起点 HEAD、分支、远端差异、暂存区和未跟踪文件；
+  两份受保护用户修改的 binary patch SHA-256 与任务书记录一致。
+- 任务 0.2 已在全新目录完成无 ROS、Sanitizer、Valgrind、ROS/catkin、
+  接口 guard 和无输入启停基线；仓库内未发现真实 Mid-360 录包。
+- D3-2 至 D3-9 均按任务书推荐方案确认；`MappingEngine` 的所有权、传播
+  门禁、同步只读视图、方案 A 输出原子性、容量证据、排除项和内部安装面
+  已固定，最终机械归档与里程碑操作已获预授权。
 
 ## 验证结果
 
-- 全新无 ROS Release 配置、构建和核心 CTest `3/3` 通过；19 项二期
-  fixture SHA-256 保持不变。
-- 安装树仍精确为 4 个公开头、2 个静态库和 4 个 CMake 文件；导出文件
-  不含 OpenMP。仓库外 consumer 在禁用 `find_package(OpenMP)` 时完成
-  配置、构建并运行退出 0。
-- 三个核心二进制在严格 ASan/LSan/UBSan 环境直接通过。
-- ROS/catkin Release 全构建及固定 8 项 xUnit 通过：8 tests、0 errors、
-  0 failures、0 skipped；接口 guard 仍为 32 个参数、8 个 topic、
-  canonical 摘要 `536b0d4958ef`。
-- 从固定起点 `6aefe2c5cd32c0d012c32c50b6999b370b745d1b` 起算的修复
-  diff 终审为 0 blocking、0 major；`git diff --check` 和 Python 语法通过。
-- 用户维护的 `AGENTS.md` 未被改写或提交。
+- 全新无 ROS Release 核心 CTest 精确 `3/3` 通过；三个核心二进制在严格
+  ASan/LSan/UBSan 环境直接通过。
+- Valgrind 3.18.1 对三个核心测试均为 0 error，definite/indirect/possible
+  leak 全 0；IMU 测试只保留已知 libgomp 初始化持有的 8 字节 reachable。
+- ROS/catkin Release 全构建、7 个 C++ 二进制和节点启动脚本直接通过；
+  xUnit 精确 8 项，0 errors、0 failures、0 skipped。接口 guard 保持
+  32 个参数、8 个 topic、摘要 `536b0d4958ef`。
+- 无输入节点运行 5 秒后经 SIGINT 正常退出，日志无 ERROR/FATAL。
+- GCC 11.4 TSan 对 ikd-Tree 探针和最小线程程序均在启动时报告
+  `unexpected memory mapping`；当前只形成不可用证明，不声明数据竞争自由。
 
 ## 当前风险与下一步
 
@@ -54,5 +54,12 @@ points、queued+pending `400000` source points、队列 `1000` 条 IMU，
   真实帧耗时、分配和 RSS 基线后，才评估移动消费或双缓冲。
 - 核心队列有界不代表 ROS subscriber 队列有界；改变队列 `200000` 或 IMU
   间隔策略前，应先用真实录包测量回调积压、突发量和原始时间间隔分布。
-- 当前里程碑未推送、未建 PR、未发布或部署。开始下一阶段前应建立新的阶段
-  任务文档；若先做性能/运行期风险工作，应先采集上述真实基线。
+- 点面匹配、IEKF 测量更新、局部地图和 ikd-Tree 当前没有独立数值 fixture
+  或核心测试；三期必须先建立正常等价基线，再迁移生产所有权。
+- 当前宿主 TSan 运行时不可用；后续必须执行 ikd-Tree 并发重建压力及构造、
+  查询、插入和析构生命周期测试，并保留数据竞争自由未证明的风险。
+- `pcd_save.interval=-1`、路径历史和运行计时记录的长期内存策略不在三期
+  实现范围，D3-7 已确认三期只记录风险，不改变兼容语义。
+- 下一步按任务 1.1 至 1.5 字符化旧下游、建立确定参考 harness 和完整
+  fixture；生产迁移必须晚于参考基线审查与固定。
+- 当前里程碑未推送、未建 PR、未发布或部署。
