@@ -370,3 +370,23 @@
   - 不迁移旧运行期 `Reset()` API。正常 `legacy_equivalence` 数值参考只从
     任务 1.2 锁定的确定旧源码生成；上述旧无效输入全部归入
     `d2_contract_only`。
+
+## 问题 33：二期匿名评审后的契约收窄
+
+- 状态：`已确认`
+- 背景：匿名评审指出处理器首帧时间不参与任何数学、前端声明的测量
+  `kFault` 没有生产路径、ROS 协调状态公开可写，以及公开 frontend 安装包
+  被无用途的 OpenMP 依赖绑定；同时指出点云/IMU 复制、严格 IMU 间隔、
+  ROS subscriber 队列和真实数据证据缺口。
+- 提问：是否在不改变算法、时间/容量参数和 ROS 接口的前提下，删除处理器
+  孤儿首帧时间、把前端测量协议收窄为 ready/not-ready、私有化协调状态，
+  并从公开 frontend/package 移除 OpenMP；复制与运行期参数风险等建立真实
+  数据基线后再处理？
+- 回答：用户要求判断评审中正确、适合且有价值的内容，并按判断修复；此前
+  已授权正常推进默认批准，仅在异常或无法解决时暂停。
+- 结论：采用上述四项小范围修复。首帧时间仍由 ROS 协调 durable 状态保存；
+  `ImuProcessor` 的 `initializing/propagated_to_end/fault` 三态不变；
+  协调状态只能通过生产函数改变，只对调用方提供不含 pending 的 durable
+  值快照；OpenMP 继续属于 IKFoM/内部 IMU 和 ROS 节点，不属于安装公开
+  frontend。点云/IMU 复制、`0.020001 s` 间隔和 subscriber 队列
+  `200000` 不在没有真实录包基线时修改。

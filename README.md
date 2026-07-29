@@ -8,8 +8,10 @@ epoch 和当前四线配置的长期容量证据，并建立 ROS-free IMU 初始
 结果、传播/去畸变数值、故障原子性及长期容量契约。生产 ROS 1 节点已经
 接入新 IMU 适配、前端协调和处理器；旧同步、过渡测量组和旧 IMU 实现已
 删除，最终 ROS 1 接口 guard 及消息到真实前端/处理器/epoch 协调的
-确定性组合路径已接入固定回归套件。ROS 2 和完整 FAST-LIO2 核心库尚未
-实现。
+确定性组合路径已接入固定回归套件。匿名评审后的复审修复又删除处理器孤儿
+首帧时间、把前端测量协议收窄为 ready/not-ready、私有化协调状态，并从
+公开 frontend 安装包移除无用途的 OpenMP 依赖。ROS 2 和完整 FAST-LIO2
+核心库尚未实现。
 
 一期最后代码提交为
 `3ad1f98027316fd3a5b05f2bff11351b799d404e`，完整一期交付由 annotated tag
@@ -17,14 +19,18 @@ epoch 和当前四线配置的长期容量证据，并建立 ROS-free IMU 初始
 只作为历史检查点保留。二期已验收实现与测试由 commit
 `72ceb58dcac418a05b5a54cb1a03d4bb006f5e77` 定位；阶段文档已经归档，
 完整二期交付由主题为
-`milestone(phase2): complete input and IMU frontend refactor` 的当前
+`milestone(phase2): complete input and IMU frontend refactor` 的历史
+里程碑 commit 定位。复审修复实现由
+`8c91b2a02e0eb74ceae247bad7f1bf21987435fa` 定位，最终修复交付由主题为
+`milestone(phase2-review-fix): close anonymous review findings` 的当前
 里程碑 commit 唯一定位。当前没有真实 Mid-360 数据，因此验收结论只覆盖
 模块、构建、适配、安装和无输入启停，不代表真实场景定位精度或完整端到端
 等价。详细状态见
 [一期重构任务](重构文档/重构执行文档/归档/一期重构任务.md)，简要说明见
 [一期完成内容总结](重构文档/重构执行文档/重构已完成内容总结.md)；二期
 状态和证据见
-[已归档二期重构任务](重构文档/重构执行文档/归档/二期重构任务.md)。
+[已归档二期重构任务](重构文档/重构执行文档/归档/二期重构任务.md)和
+[已归档二期复审修复任务](重构文档/重构执行文档/归档/二期复审修复任务.md)。
 
 ## Related Works and Extended Application
 
@@ -220,7 +226,9 @@ cmake --build build/core --target install
 ```
 
 Consumers can then use `find_package(fast_lio CONFIG REQUIRED)` and link
-`fast_lio::core_preprocess` or `fast_lio::core_frontend`. The current
+`fast_lio::core_preprocess` or `fast_lio::core_frontend`. Neither installed
+target requires OpenMP; OpenMP remains a build-tree dependency of the internal
+IKFoM/IMU path and the ROS node. The current
 `core_frontend` implements raw LiDAR/IMU intake, finite-value validation,
 one-time deferred LiDAR preprocessing, fixed and automatic time correction,
 the three scan-end branches, exclusive measurement grouping, the four capacity
@@ -228,7 +236,9 @@ limits, raw-time rollback/gap detection, D2-2 IMU trimming, and input-driven
 frontend epochs. A ready attempt moves one LiDAR cloud and the ordered
 corrected-IMU prefix whose timestamps are less than or equal to the scan end;
 not-ready attempts retain pending/early input, and the first future IMU remains
-queued. With self-synchronization disabled, the preserved diagnostic is
+queued. These are the only two frontend measurement states; processor faults
+remain in the separate internal processor result. With self-synchronization
+disabled, the preserved diagnostic is
 reported only when an earlier queued/pending LiDAR and queued IMU exist and
 the current raw LiDAR/latest-corrected-IMU difference is strictly greater than
 `10 s`. One preprocessing duration is measured per promoted frame and is
@@ -290,6 +300,9 @@ frame, 400000 queued-plus-pending source points and 1000 queued IMU samples.
 After each `spinOnce()`, pending frontend events are reduced before another
 measurement is fetched. The first ready group only establishes the first LiDAR
 reference time and is skipped; processing starts with the second group.
+Coordinator durable and pending fields are private; the node and tests can
+only read a durable value snapshot, and pending observations remain accessible
+only to the production coordination functions.
 Successful propagation must report an end time exactly equal to the current
 LiDAR end before any downstream early return. Runtime epoch discontinuities,
 input rejection or eviction, processor faults and invalid completion times
@@ -321,7 +334,8 @@ archive and multiple test translation units link without ODR violations.
 The standalone no-ROS install does not install or export
 `fast_lio_core_imu`, its internal headers, the ROS node, the IMU adapter,
 frontend coordinator, or IKFoM internals. Its consumers still receive only
-`fast_lio::core_preprocess` and `fast_lio::core_frontend`.
+`fast_lio::core_preprocess` and `fast_lio::core_frontend`, without an OpenMP
+package dependency.
 
 ### 2.3 Temporary ROS 1 regression build
 
