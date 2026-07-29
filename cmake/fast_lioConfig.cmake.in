@@ -1,11 +1,12 @@
 @PACKAGE_INIT@
 
-# Standalone preprocessing-core package contract:
-# - Exposes fast_lio::core_preprocess.
-# - Resolves Eigen and the PCL common component for consumers.
+# Standalone input-core package contract:
+# - Exposes fast_lio::core_preprocess and fast_lio::core_frontend.
+# - Resolves Eigen, OpenMP, and the PCL common component for consumers.
 # - Does not expose the ROS node, adapter, or a complete FAST-LIO2 core API.
 include(CMakeFindDependencyMacro)
 find_dependency(Eigen3 3.1)
+find_dependency(OpenMP COMPONENTS CXX)
 find_dependency(PCL 1.8 COMPONENTS common)
 
 if(NOT TARGET fast_lio::pcl_common)

@@ -20,7 +20,7 @@ namespace ros1 {
  *
  * Example:
  *   RuntimePaths paths("");
- *   const std::string imu_log = paths.logFile("imu.txt");
+ *   const std::string matrix_log = paths.logFile("mat_pre.txt");
  *
  * This component owns no ROS or global state. Callers must pass the object or
  * a derived file path explicitly; other modules must not cache or mutate its

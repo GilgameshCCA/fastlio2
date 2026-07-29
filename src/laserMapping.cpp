@@ -33,9 +33,7 @@
 // ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 // POSSIBILITY OF SUCH DAMAGE.
 #include <omp.h>
-#include <mutex>
 #include <math.h>
-#include <thread>
 #include <fstream>
 #include <memory>
 #include <stdexcept>
@@ -45,7 +43,8 @@
 #include <so3_math.h>
 #include <ros/ros.h>
 #include <Eigen/Core>
-#include "IMU_Processing.hpp"
+#include "common_lib.h"
+#include "use-ikfom.hpp"
 #include <nav_msgs/Odometry.h>
 #include <nav_msgs/Path.h>
 #include <pcl_conversions/pcl_conversions.h>
@@ -53,12 +52,15 @@
 #include <pcl/point_types.h>
 #include <pcl/filters/voxel_grid.h>
 #include <pcl/io/pcd_io.h>
+#include <sensor_msgs/Imu.h>
 #include <sensor_msgs/PointCloud2.h>
 #include <tf/transform_datatypes.h>
 #include <tf/transform_broadcaster.h>
-#include <geometry_msgs/Vector3.h>
 #include <livox_ros_driver/CustomMsg.h>
-#include "ros1/lidar_buffer_state.hpp"
+#include "fast_lio/core/sensor_frontend.hpp"
+#include "core/imu_processor.hpp"
+#include "ros1/frontend_pipeline.hpp"
+#include "ros1/imu_message_adapter.hpp"
 #include "ros1/mid360_message_adapter.hpp"
 #include "ros1/runtime_paths.hpp"
 #include <ikd-Tree/ikd_Tree.h>
@@ -66,7 +68,6 @@
 #define INIT_TIME           (0.1)
 #define LASER_POINT_COV     (0.001)
 #define MAXN                (720000)
-#define PUBFRAME_PERIOD     (20)
 
 /*** Time Log Variables ***/
 double kdtree_incremental_time = 0.0, kdtree_search_time = 0.0, kdtree_delete_time = 0.0;
@@ -81,20 +82,16 @@ float DET_RANGE = 300.0f;
 const float MOV_THRESHOLD = 1.5f;
 double time_diff_lidar_to_imu = 0.0;
 
-mutex mtx_buffer;
-condition_variable sig_buffer;
-
 string map_file_path, lid_topic, imu_topic;
 
 double res_mean_last = 0.05, total_residual = 0.0;
-double last_timestamp_lidar = 0, last_timestamp_imu = -1.0;
 double gyr_cov = 0.1, acc_cov = 0.1, b_gyr_cov = 0.0001, b_acc_cov = 0.0001;
 double filter_size_corner_min = 0, filter_size_surf_min = 0, filter_size_map_min = 0, fov_deg = 0;
-double cube_len = 0, HALF_FOV_COS = 0, FOV_DEG = 0, total_distance = 0, lidar_end_time = 0, first_lidar_time = 0.0;
-int    effct_feat_num = 0, time_log_counter = 0, scan_count = 0, publish_count = 0;
+double cube_len = 0, HALF_FOV_COS = 0, FOV_DEG = 0, total_distance = 0, lidar_end_time = 0, first_lidar_time = 0.0, current_lidar_begin_time = 0.0;
+int    effct_feat_num = 0, time_log_counter = 0;
 int    iterCount = 0, feats_down_size = 0, NUM_MAX_ITERATIONS = 0, laserCloudValidNum = 0, pcd_save_interval = -1, pcd_index = 0;
 bool   point_selected_surf[100000] = {0};
-bool   lidar_pushed, flg_first_scan = true, flg_exit = false, flg_EKF_inited;
+bool   flg_exit = false, flg_EKF_inited;
 bool   scan_pub_en = false, dense_pub_en = false, scan_body_pub_en = false;
 
 vector<vector<int>>  pointSearchInd_surf; 
@@ -102,9 +99,6 @@ vector<BoxPointType> cub_needrm;
 vector<PointVector>  Nearest_Points; 
 vector<double>       extrinT(3, 0.0);
 vector<double>       extrinR(9, 0.0);
-deque<double>                     time_buffer;
-deque<PointCloudXYZI::Ptr>        lidar_buffer;
-deque<sensor_msgs::Imu::ConstPtr> imu_buffer;
 
 PointCloudXYZI::Ptr featsFromMap(new PointCloudXYZI());
 PointCloudXYZI::Ptr feats_undistort(new PointCloudXYZI());
@@ -128,7 +122,6 @@ V3D Lidar_T_wrt_IMU(Zero3d);
 M3D Lidar_R_wrt_IMU(Eye3d);
 
 /*** EKF inputs and output ***/
-MeasureGroup Measures;
 esekfom::esekf<state_ikfom, 12, input_ikfom> kf;
 state_ikfom state_point;
 vect3 pos_lid;
@@ -138,21 +131,19 @@ nav_msgs::Odometry odomAftMapped;
 geometry_msgs::Quaternion geoQuat;
 geometry_msgs::PoseStamped msg_body_pose;
 
-std::unique_ptr<fast_lio::core::Mid360Preprocessor>
-    p_mid360_preprocessor;
-shared_ptr<ImuProcess> p_imu(new ImuProcess());
+std::unique_ptr<fast_lio::core::SensorFrontend> p_sensor_frontend;
+fast_lio::ros1::EpochCoordinatorState epoch_coordinator;
 
 void SigHandle(int sig)
 {
     flg_exit = true;
     ROS_WARN("catch sig %d", sig);
-    sig_buffer.notify_all();
 }
 
 inline void dump_lio_state_to_log(FILE *fp)  
 {
     V3D rot_ang(Log(state_point.rot.toRotationMatrix()));
-    fprintf(fp, "%lf ", Measures.lidar_beg_time - first_lidar_time);
+    fprintf(fp, "%lf ", current_lidar_begin_time - first_lidar_time);
     fprintf(fp, "%lf %lf %lf ", rot_ang(0), rot_ang(1), rot_ang(2));                   // Angle
     fprintf(fp, "%lf %lf %lf ", state_point.pos(0), state_point.pos(1), state_point.pos(2)); // Pos  
     fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);                                        // omega  
@@ -278,135 +269,100 @@ void lasermap_fov_segment()
     kdtree_delete_time = omp_get_wtime() - delete_begin;
 }
 
-double timediff_lidar_wrt_imu = 0.0;
-bool   timediff_set_flg = false;
-void livox_pcl_cbk(const livox_ros_driver::CustomMsg::ConstPtr &msg) 
+// Maps one LiDAR frontend result to the existing ROS/stdout diagnostics.
+void log_lidar_push_result(const fast_lio::core::PushResult &result)
+{
+    if (result.status == fast_lio::core::PushStatus::kRejected)
+    {
+        ROS_ERROR("Dropping rejected LiDAR frame");
+    }
+    else if (result.status ==
+             fast_lio::core::PushStatus::kAcceptedWithLidarEviction)
+    {
+        ROS_WARN("LiDAR capacity evicted an oldest queued frame");
+    }
+    if (result.sensor_time_difference_warning.has_value())
+    {
+        const auto &warning = *result.sensor_time_difference_warning;
+        printf(
+            "IMU and LiDAR not Synced, IMU time: %lf, lidar header time: %lf \n",
+            warning.latest_corrected_imu_time_seconds,
+            warning.lidar_raw_time_seconds);
+    }
+    if (!result.reset_reason.has_value())
+    {
+        return;
+    }
+    if (*result.reset_reason ==
+        fast_lio::core::ResetReason::kLidarRawTimeRollback)
+    {
+        ROS_ERROR("lidar loop back, start new frontend epoch");
+    }
+    else if (*result.reset_reason ==
+             fast_lio::core::ResetReason::kSelfSyncEstablished)
+    {
+        printf("Self sync IMU and LiDAR established a new frontend epoch\n");
+    }
+}
+
+// Maps one IMU frontend result to the existing ROS diagnostics.
+void log_imu_push_result(const fast_lio::core::PushResult &result)
+{
+    if (result.status == fast_lio::core::PushStatus::kRejected)
+    {
+        ROS_WARN("Dropping rejected IMU sample");
+    }
+    if (!result.reset_reason.has_value())
+    {
+        return;
+    }
+    switch (*result.reset_reason)
+    {
+        case fast_lio::core::ResetReason::kImuRawTimeRollback:
+            ROS_WARN("imu loop back, start new frontend epoch");
+            break;
+        case fast_lio::core::ResetReason::kImuRawTimeGap:
+            ROS_WARN("IMU raw-time gap started a new frontend epoch");
+            break;
+        case fast_lio::core::ResetReason::kImuCapacity:
+            ROS_WARN("IMU capacity started a new frontend epoch");
+            break;
+        default:
+            break;
+    }
+}
+
+// Converts and queues one LiDAR frame; coordination remains in the main loop.
+void livox_pcl_cbk(const livox_ros_driver::CustomMsg::ConstPtr &msg)
 {
     fast_lio::core::Mid360Frame frame;
     if (!fast_lio::ros1::convertMid360Message(*msg, frame))
     {
+        fast_lio::ros1::recordAdapterRejection(epoch_coordinator);
         return;
     }
 
-    {
-        std::lock_guard<std::mutex> lock(mtx_buffer);
-        double preprocess_start_time = omp_get_wtime();
-        scan_count ++;
-        if (frame.timestamp_seconds < last_timestamp_lidar)
-        {
-            ROS_ERROR("lidar loop back, clear buffer");
-            fast_lio::ros1::resetLidarBufferState(
-                lidar_buffer, time_buffer, lidar_pushed);
-        }
-        last_timestamp_lidar = frame.timestamp_seconds;
-
-        if (!time_sync_en && abs(last_timestamp_imu - last_timestamp_lidar) > 10.0 && !imu_buffer.empty() && !lidar_buffer.empty() )
-        {
-            printf("IMU and LiDAR not Synced, IMU time: %lf, lidar header time: %lf \n",last_timestamp_imu, last_timestamp_lidar);
-        }
-
-        if (time_sync_en && !timediff_set_flg && abs(last_timestamp_lidar - last_timestamp_imu) > 1 && !imu_buffer.empty())
-        {
-            timediff_set_flg = true;
-            timediff_lidar_wrt_imu = last_timestamp_lidar + 0.1 - last_timestamp_imu;
-            printf("Self sync IMU and LiDAR, time diff is %.10lf \n", timediff_lidar_wrt_imu);
-        }
-
-        PointCloudXYZI::Ptr  ptr(new PointCloudXYZI());
-        p_mid360_preprocessor->process(frame, *ptr);
-        lidar_buffer.push_back(ptr);
-        time_buffer.push_back(last_timestamp_lidar);
-
-        s_plot11[scan_count] = omp_get_wtime() - preprocess_start_time;
-    }
-    sig_buffer.notify_all();
+    fast_lio::core::PushResult result =
+        p_sensor_frontend->pushLidar(std::move(frame));
+    fast_lio::ros1::recordFrontendPushResult(epoch_coordinator, result);
+    log_lidar_push_result(result);
 }
 
-void imu_cbk(const sensor_msgs::Imu::ConstPtr &msg_in) 
+// Converts and queues one IMU value; time correction remains in the frontend.
+void imu_cbk(const sensor_msgs::Imu::ConstPtr &msg_in)
 {
-    publish_count ++;
-    // cout<<"IMU got at: "<<msg_in->header.stamp.toSec()<<endl;
-    sensor_msgs::Imu::Ptr msg(new sensor_msgs::Imu(*msg_in));
-
-    msg->header.stamp = ros::Time().fromSec(msg_in->header.stamp.toSec() - time_diff_lidar_to_imu);
-    if (abs(timediff_lidar_wrt_imu) > 0.1 && time_sync_en)
+    fast_lio::core::ImuSample sample{};
+    if (!fast_lio::ros1::convertImuMessage(*msg_in, sample))
     {
-        msg->header.stamp = \
-        ros::Time().fromSec(timediff_lidar_wrt_imu + msg_in->header.stamp.toSec());
+        fast_lio::ros1::recordAdapterRejection(epoch_coordinator);
+        ROS_WARN("Dropping non-finite IMU message");
+        return;
     }
 
-    double timestamp = msg->header.stamp.toSec();
-
-    mtx_buffer.lock();
-
-    if (timestamp < last_timestamp_imu)
-    {
-        ROS_WARN("imu loop back, clear buffer");
-        imu_buffer.clear();
-    }
-
-    last_timestamp_imu = timestamp;
-
-    imu_buffer.push_back(msg);
-    mtx_buffer.unlock();
-    sig_buffer.notify_all();
-}
-
-double lidar_mean_scantime = 0.0;
-int    scan_num = 0;
-bool sync_packages(MeasureGroup &meas)
-{
-    if (lidar_buffer.empty() || imu_buffer.empty()) {
-        return false;
-    }
-
-    /*** push a lidar scan ***/
-    if(!lidar_pushed)
-    {
-        meas.lidar = lidar_buffer.front();
-        meas.lidar_beg_time = time_buffer.front();
-
-
-        if (meas.lidar->points.size() <= 1) // time too little
-        {
-            lidar_end_time = meas.lidar_beg_time + lidar_mean_scantime;
-            ROS_WARN("Too few input point cloud!\n");
-        }
-        else if (meas.lidar->points.back().curvature / double(1000) < 0.5 * lidar_mean_scantime)
-        {
-            lidar_end_time = meas.lidar_beg_time + lidar_mean_scantime;
-        }
-        else
-        {
-            scan_num ++;
-            lidar_end_time = meas.lidar_beg_time + meas.lidar->points.back().curvature / double(1000);
-            lidar_mean_scantime += (meas.lidar->points.back().curvature / double(1000) - lidar_mean_scantime) / scan_num;
-        }
-        meas.lidar_end_time = lidar_end_time;
-
-        lidar_pushed = true;
-    }
-
-    if (last_timestamp_imu < lidar_end_time)
-    {
-        return false;
-    }
-
-    /*** push imu data, and pop from imu buffer ***/
-    double imu_time = imu_buffer.front()->header.stamp.toSec();
-    meas.imu.clear();
-    while ((!imu_buffer.empty()) && (imu_time < lidar_end_time))
-    {
-        imu_time = imu_buffer.front()->header.stamp.toSec();
-        if(imu_time > lidar_end_time) break;
-        meas.imu.push_back(imu_buffer.front());
-        imu_buffer.pop_front();
-    }
-
-    lidar_buffer.pop_front();
-    time_buffer.pop_front();
-    lidar_pushed = false;
-    return true;
+    const fast_lio::core::PushResult result =
+        p_sensor_frontend->pushImu(sample);
+    fast_lio::ros1::recordFrontendPushResult(epoch_coordinator, result);
+    log_imu_push_result(result);
 }
 
 int process_increments = 0;
@@ -484,7 +440,6 @@ void publish_frame_world(
         laserCloudmsg.header.stamp = ros::Time().fromSec(lidar_end_time);
         laserCloudmsg.header.frame_id = "camera_init";
         pubLaserCloudFull.publish(laserCloudmsg);
-        publish_count -= PUBFRAME_PERIOD;
     }
 
     /**************** save map ****************/
@@ -541,7 +496,6 @@ void publish_frame_body(const ros::Publisher & pubLaserCloudFull_body)
     laserCloudmsg.header.stamp = ros::Time().fromSec(lidar_end_time);
     laserCloudmsg.header.frame_id = "body";
     pubLaserCloudFull_body.publish(laserCloudmsg);
-    publish_count -= PUBFRAME_PERIOD;
 }
 
 void publish_effect_world(const ros::Publisher & pubLaserCloudEffect)
@@ -807,13 +761,15 @@ int main(int argc, char** argv)
 
     try
     {
-        p_mid360_preprocessor = std::make_unique<
-            fast_lio::core::Mid360Preprocessor>(
-                fast_lio::ros1::makeMid360PreprocessorConfig(
+        p_sensor_frontend =
+            std::make_unique<fast_lio::core::SensorFrontend>(
+                fast_lio::ros1::makeSensorFrontendConfig(
                     feature_extract_enabled,
                     preprocess_scan_lines,
                     preprocess_blind,
-                    point_filter_num));
+                    point_filter_num,
+                    time_sync_en,
+                    time_diff_lidar_to_imu));
     }
     catch (const std::invalid_argument &error)
     {
@@ -861,12 +817,16 @@ int main(int argc, char** argv)
 
     Lidar_T_wrt_IMU<<VEC_FROM_ARRAY(extrinT);
     Lidar_R_wrt_IMU<<MAT_FROM_ARRAY(extrinR);
-    p_imu->set_extrinsic(Lidar_T_wrt_IMU, Lidar_R_wrt_IMU);
-    p_imu->set_gyr_cov(V3D(gyr_cov, gyr_cov, gyr_cov));
-    p_imu->set_acc_cov(V3D(acc_cov, acc_cov, acc_cov));
-    p_imu->set_gyr_bias_cov(V3D(b_gyr_cov, b_gyr_cov, b_gyr_cov));
-    p_imu->set_acc_bias_cov(V3D(b_acc_cov, b_acc_cov, b_acc_cov));
-    p_imu->set_imu_log_path(runtime_paths->logFile("imu.txt"));
+    fast_lio::core::ImuProcessor imu_processor;
+    imu_processor.setExtrinsic(Lidar_T_wrt_IMU, Lidar_R_wrt_IMU);
+    imu_processor.setGyroscopeCovariance(
+        V3D(gyr_cov, gyr_cov, gyr_cov));
+    imu_processor.setAccelerometerCovariance(
+        V3D(acc_cov, acc_cov, acc_cov));
+    imu_processor.setGyroscopeBiasCovariance(
+        V3D(b_gyr_cov, b_gyr_cov, b_gyr_cov));
+    imu_processor.setAccelerometerBiasCovariance(
+        V3D(b_acc_cov, b_acc_cov, b_acc_cov));
     double epsi[23] = {0.001};
     fill(epsi, epsi+23, 0.001);
     kf.init_dyn_share(get_f, df_dx, df_dw, h_share_model, NUM_MAX_ITERATIONS, epsi);
@@ -922,19 +882,55 @@ int main(int argc, char** argv)
     signal(SIGINT, SigHandle);
     ros::Rate rate(5000);
     bool status = ros::ok();
+    bool runtime_fault_latched = false;
     while (status)
     {
         if (flg_exit) break;
         ros::spinOnce();
-        if(sync_packages(Measures)) 
+        if (fast_lio::ros1::coordinateAfterSpinOnce(epoch_coordinator) ==
+            fast_lio::ros1::SpinAction::kFaultLatched)
         {
-            if (flg_first_scan)
+            ROS_FATAL(
+                "Frontend epoch coordination fault latched; restart required");
+            runtime_fault_latched = true;
+            break;
+        }
+
+        fast_lio::core::MeasurementResult measurement_result =
+            p_sensor_frontend->tryGetMeasurement();
+        const fast_lio::ros1::MeasurementAction measurement_action =
+            fast_lio::ros1::coordinateMeasurement(
+                epoch_coordinator,
+                measurement_result,
+                imu_processor);
+        if (measurement_action ==
+            fast_lio::ros1::MeasurementAction::kFaultLatched)
+        {
+            ROS_FATAL(
+                "Frontend measurement fault latched; restart required");
+            runtime_fault_latched = true;
+            break;
+        }
+        if (measurement_action !=
+            fast_lio::ros1::MeasurementAction::kWait)
+        {
+            fast_lio::core::MeasurementGroup &measurement =
+                *measurement_result.measurement;
+            const double current_preprocessing_duration_seconds =
+                measurement_result.preprocessing_duration_seconds
+                    .value_or(0.0);
+
+            if (measurement_action ==
+                fast_lio::ros1::MeasurementAction::kSkipFirst)
             {
-                first_lidar_time = Measures.lidar_beg_time;
-                p_imu->first_lidar_time = first_lidar_time;
-                flg_first_scan = false;
+                first_lidar_time =
+                    *epoch_coordinator.first_lidar_time_seconds;
                 continue;
             }
+
+            current_lidar_begin_time =
+                measurement.lidar_begin_time_seconds;
+            lidar_end_time = measurement.lidar_end_time_seconds;
 
             double t0,t1,t2,t3,t4,t5,match_start, solve_start, svd_time;
 
@@ -945,7 +941,30 @@ int main(int argc, char** argv)
             svd_time   = 0;
             t0 = omp_get_wtime();
 
-            p_imu->Process(Measures, kf, feats_undistort);
+            const fast_lio::core::ImuProcessResult process_result =
+                imu_processor.process(
+                    measurement, kf, *feats_undistort);
+            const fast_lio::ros1::ProcessAction process_action =
+                fast_lio::ros1::coordinateImuProcessResult(
+                    epoch_coordinator, measurement, process_result);
+            if (process_action ==
+                fast_lio::ros1::ProcessAction::kFaultLatched)
+            {
+                ROS_FATAL(
+                    "IMU processor fault latched; restart required");
+                runtime_fault_latched = true;
+                break;
+            }
+            if (process_action ==
+                fast_lio::ros1::ProcessAction::kInitializingContinue)
+            {
+                if (process_result.initialization_completed)
+                {
+                    ROS_INFO("IMU Initial Done");
+                }
+                continue;
+            }
+
             state_point = kf.get_x();
             pos_lid = state_point.pos + state_point.rot * state_point.offset_T_L_I;
 
@@ -955,7 +974,7 @@ int main(int argc, char** argv)
                 continue;
             }
 
-            flg_EKF_inited = (Measures.lidar_beg_time - first_lidar_time) < INIT_TIME ? \
+            flg_EKF_inited = (current_lidar_begin_time - first_lidar_time) < INIT_TIME ? \
                             false : true;
             /*** Segment the map in lidar FOV ***/
             lasermap_fov_segment();
@@ -996,7 +1015,7 @@ int main(int argc, char** argv)
             feats_down_world->resize(feats_down_size);
 
             V3D ext_euler = SO3ToEuler(state_point.offset_R_L_I);
-            fout_pre<<setw(20)<<Measures.lidar_beg_time - first_lidar_time<<" "<<euler_cur.transpose()<<" "<< state_point.pos.transpose()<<" "<<ext_euler.transpose() << " "<<state_point.offset_T_L_I.transpose()<< " " << state_point.vel.transpose() \
+            fout_pre<<setw(20)<<current_lidar_begin_time - first_lidar_time<<" "<<euler_cur.transpose()<<" "<< state_point.pos.transpose()<<" "<<ext_euler.transpose() << " "<<state_point.offset_T_L_I.transpose()<< " " << state_point.vel.transpose() \
             <<" "<<state_point.bg.transpose()<<" "<<state_point.ba.transpose()<<" "<<state_point.grav<< endl;
 
             if(0) // If you need to see map point, change to "if(1)"
@@ -1054,7 +1073,7 @@ int main(int argc, char** argv)
                 aver_time_incre = aver_time_incre * (frame_num - 1)/frame_num + (kdtree_incremental_time)/frame_num;
                 aver_time_solve = aver_time_solve * (frame_num - 1)/frame_num + (solve_time + solve_H_time)/frame_num;
                 aver_time_const_H_time = aver_time_const_H_time * (frame_num - 1)/frame_num + solve_time / frame_num;
-                T1[time_log_counter] = Measures.lidar_beg_time;
+                T1[time_log_counter] = current_lidar_begin_time;
                 s_plot[time_log_counter] = t5 - t0;
                 s_plot2[time_log_counter] = feats_undistort->points.size();
                 s_plot3[time_log_counter] = kdtree_incremental_time;
@@ -1065,10 +1084,12 @@ int main(int argc, char** argv)
                 s_plot8[time_log_counter] = kdtree_size_end;
                 s_plot9[time_log_counter] = aver_time_consu;
                 s_plot10[time_log_counter] = add_point_size;
+                s_plot11[time_log_counter] =
+                    current_preprocessing_duration_seconds;
                 time_log_counter ++;
                 printf("[ mapping ]: time: IMU + Map + Input Downsample: %0.6f ave match: %0.6f ave solve: %0.6f  ave ICP: %0.6f  map incre: %0.6f ave total: %0.6f icp: %0.6f construct H: %0.6f \n",t1-t0,aver_time_match,aver_time_solve,t3-t1,t5-t3,aver_time_consu,aver_time_icp, aver_time_const_H_time);
                 ext_euler = SO3ToEuler(state_point.offset_R_L_I);
-                fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " " << euler_cur.transpose() << " " << state_point.pos.transpose()<< " " << ext_euler.transpose() << " "<<state_point.offset_T_L_I.transpose()<<" "<< state_point.vel.transpose() \
+                fout_out << setw(20) << current_lidar_begin_time - first_lidar_time << " " << euler_cur.transpose() << " " << state_point.pos.transpose()<< " " << ext_euler.transpose() << " "<<state_point.offset_T_L_I.transpose()<<" "<< state_point.vel.transpose() \
                 <<" "<<state_point.bg.transpose()<<" "<<state_point.ba.transpose()<<" "<<state_point.grav<<" "<<feats_undistort->points.size()<<endl;
                 dump_lio_state_to_log(fp);
             }
@@ -1131,5 +1152,5 @@ int main(int argc, char** argv)
         }
     }
 
-    return 0;
+    return runtime_fault_latched ? 1 : 0;
 }

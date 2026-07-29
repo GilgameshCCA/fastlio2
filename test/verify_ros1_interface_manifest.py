@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""Validate the reviewed phase-2 ROS 1 interface baseline.
+"""Validate the final phase-2 ROS 1 interface against its frozen baseline.
 
 Public interface: run this script with ``--build-directory`` pointing at the
-Catkin package build directory. It verifies the canonical JSON, the reviewed
-legacy source state, Pose6D identity, and Catkin's generated install plan.
-
-This legacy-only guard intentionally does not parse C++ semantics. Production
-code remains byte-for-byte pinned to the reviewed phase-2 start commit except
-for the exact task-1.2 D2-6 stabilization patch. Later refactoring must compare
-its final interface to this canonical manifest rather than importing this
-guard from production code.
+Catkin package build directory. It keeps the task-1.5 canonical JSON immutable,
+extracts the final source-facing interface, and verifies Catkin's generated
+install plan. D2-4 changes only the internal time-domain evidence used for two
+preserved logs; D2-9 is the sole removed application interface. The additional
+frontend archive and four public headers are the reviewed task-2.2 build
+surface, not changes to the canonical ROS 1 manifest.
 """
 
 import argparse
@@ -25,83 +23,56 @@ from typing import Any, Dict, List, Sequence, Tuple
 REPOSITORY = Path(__file__).resolve().parents[1]
 MANIFEST_PATH = (
     REPOSITORY / "test/data/sensor_frontend/ros1_interface_manifest.json")
+SHA256SUMS_PATH = REPOSITORY / "test/data/sensor_frontend/SHA256SUMS"
 PHASE2_START_HEAD = "30bb2fc16b3a0c13863c35e561ddcaaa32b67a84"
-D2_6_STABILIZATION_PATH = "src/IMU_Processing.hpp"
-D2_6_BASELINE_SHA256 = (
-    "798c57447f296ab3b366d8f458c5a13cc567e91cbba89ac3b53d9b4bcc22a27f")
-D2_6_SOURCE_SHA256 = (
-    "8010c6c92dbfb4c4db80e5d533ffb7232d8454c26e8287aa24037f25edac7727")
-D2_6_PATCH_SHA256 = (
-    "86e4b700fb4a83b9b8a8ad0c4b7f9c6a96439dc092b757ad4c1b7d7b3d161c8f")
-
-EXPECTED_COUNTS = {
-    "nodes": 1,
-    "parameters": 32,
-    "topics": 8,
-    "published_data": 4,
-    "dynamic_transforms": 1,
-    "static_transforms": 0,
-    "services": 0,
-    "actions": 0,
-    "logs": 10,
-    "launch_entries": 2,
-    "files": 10,
-    "messages": 1,
-    "install_surfaces": 14,
+REFERENCE_BASELINE_HEAD = "abf3b033657396355f5867a4a0f7e546f84fbc9b"
+MANIFEST_RELATIVE_PATH = (
+    "test/data/sensor_frontend/ros1_interface_manifest.json")
+SHA256SUMS_RELATIVE_PATH = "test/data/sensor_frontend/SHA256SUMS"
+FROZEN_RESOURCE_DIRECTORIES = ("config", "launch", "msg", "rviz_cfg")
+FROZEN_RESOURCE_FILES = ("package.xml",)
+CURRENT_PUBLIC_HEADERS = {
+    "core/measurement_group.hpp",
+    "core/mid360_preprocessor.hpp",
+    "core/sensor_data.hpp",
+    "core/sensor_frontend.hpp",
 }
-UNIQUE_FIELDS = {
-    "nodes": ("package", "executable", "default_name"),
-    "parameters": ("name",),
-    "topics": ("direction", "default_name"),
-    "published_data": ("topic",),
-    "dynamic_transforms": ("parent", "child"),
-    "logs": ("event",),
-    "launch_entries": ("file",),
-    "files": ("path",),
-    "messages": ("name",),
-    "install_surfaces": ("logical_path",),
+CURRENT_INSTALL_ENTRIES = {
+    ("lib", "STATIC_LIBRARY", "libfast_lio_core_frontend.a"),
+    ("lib", "STATIC_LIBRARY", "libfast_lio_core_preprocess.a"),
+    ("include/fast_lio", "DIRECTORY", "fast_lio"),
+    ("share/fast_lio/msg", "FILE", "Pose6D.msg"),
+    ("share/fast_lio/cmake", "FILE", "fast_lio-msg-paths.cmake"),
+    ("include", "DIRECTORY", "fast_lio"),
+    ("share/common-lisp/ros", "DIRECTORY", "fast_lio"),
+    ("lib/python3/dist-packages", "DIRECTORY", "fast_lio"),
+    ("lib/pkgconfig", "FILE", "fast_lio.pc"),
+    ("share/fast_lio/cmake", "FILE", "fast_lio-msg-extras.cmake"),
+    ("share/fast_lio/cmake", "FILE", "fast_lioConfig.cmake"),
+    ("share/fast_lio/cmake", "FILE", "fast_lioConfig-version.cmake"),
+    ("share/fast_lio", "FILE", "package.xml"),
+    ("lib/fast_lio", "EXECUTABLE", "fastlio_mapping"),
+    ("share/fast_lio", "DIRECTORY", "config"),
+    ("share/fast_lio", "DIRECTORY", "launch"),
+    ("share/fast_lio", "DIRECTORY", "rviz_cfg"),
 }
-TOPICS = {
-    ("subscribe", "/livox/lidar", "livox_ros_driver/CustomMsg", 200000),
-    ("subscribe", "/livox/imu", "sensor_msgs/Imu", 200000),
-    ("publish", "/cloud_registered", "sensor_msgs/PointCloud2", 100000),
-    ("publish", "/cloud_registered_body", "sensor_msgs/PointCloud2", 100000),
-    ("publish", "/cloud_effected", "sensor_msgs/PointCloud2", 100000),
-    ("publish", "/Laser_map", "sensor_msgs/PointCloud2", 100000),
-    ("publish", "/Odometry", "nav_msgs/Odometry", 100000),
-    ("publish", "/path", "nav_msgs/Path", 100000),
-}
-INSTALL_PATHS = {
-    "lib/fast_lio/fastlio_mapping",
-    "lib/libfast_lio_core_preprocess.a",
-    "include/fast_lio/core/*.hpp",
-    "share/fast_lio/config",
-    "share/fast_lio/launch",
-    "share/fast_lio/rviz_cfg",
-    "share/fast_lio/package.xml",
-    "share/fast_lio/msg/Pose6D.msg",
-    "lib/pkgconfig/fast_lio.pc",
-    "share/fast_lio/cmake/fast_lioConfig.cmake",
-    "share/fast_lio/cmake/fast_lioConfig-version.cmake",
-    "share/fast_lio/cmake/fast_lio-msg-paths.cmake",
-    "share/fast_lio/cmake/fast_lio-msg-extras.cmake",
-    "fast_lio/Pose6D",
-}
-INSTALL_MAPPINGS = (
-    ("lib", "libfast_lio_core_preprocess.a"),
-    ("include/fast_lio", "fast_lio/"),
-    ("share/fast_lio/msg", "Pose6D.msg"),
-    ("share/fast_lio/cmake", "fast_lio-msg-paths.cmake"),
-    ("lib/pkgconfig", "fast_lio.pc"),
-    ("share/fast_lio/cmake", "fast_lio-msg-extras.cmake"),
-    ("share/fast_lio/cmake", "fast_lioConfig.cmake"),
-    ("share/fast_lio/cmake", "fast_lioConfig-version.cmake"),
-    ("share/fast_lio", "package.xml"),
-    ("lib/fast_lio", "fastlio_mapping"),
-    ("share/fast_lio", "config"),
-    ("share/fast_lio", "launch"),
-    ("share/fast_lio", "rviz_cfg"),
+PRESERVED_PUBLISH_FUNCTIONS = (
+    "RGBpointBodyToWorld",
+    "RGBpointBodyLidarToIMU",
+    "publish_frame_world",
+    "publish_frame_body",
+    "publish_effect_world",
+    "publish_map",
+    "set_posestamp",
+    "publish_odometry",
+    "publish_path",
 )
+EXIT_PCD_CONDITION = "if (pcl_wait_save->size() > 0 && pcd_save_en)"
+LEGACY_COUNTER_FUNCTIONS = {
+    "publish_frame_world",
+    "publish_frame_body",
+}
+LEGACY_COUNTER_STEP = "publish_count-=PUBFRAME_PERIOD;"
 
 
 def require(condition: bool, message: str) -> None:
@@ -110,117 +81,236 @@ def require(condition: bool, message: str) -> None:
         raise AssertionError(message)
 
 
-def unique_object(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
-    """Reject duplicate JSON object keys while loading the manifest."""
-    result: Dict[str, Any] = {}
-    for key, value in pairs:
-        require(key not in result, f"duplicate JSON key: {key}")
-        result[key] = value
-    return result
-
-
 def load_manifest() -> Dict[str, Any]:
-    """Load the canonical manifest and reject duplicate keys."""
+    """Load the byte-frozen canonical manifest."""
     with MANIFEST_PATH.open(encoding="utf-8") as stream:
-        manifest = json.load(stream, object_pairs_hook=unique_object)
+        manifest = json.load(stream)
     require(type(manifest) is dict, "manifest root must be an object")
     return manifest
 
 
-def index_unique(
-    records: Sequence[Dict[str, Any]],
-    fields: Sequence[str],
-    section: str,
-) -> Dict[Tuple[Any, ...], Dict[str, Any]]:
-    """Index a manifest section and reject duplicate stable record keys."""
-    indexed: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
-    for record in records:
-        require(type(record) is dict, f"{section} record must be an object")
-        key = tuple(record[field] for field in fields)
-        require(key not in indexed, f"duplicate {section} record: {key!r}")
-        indexed[key] = record
-    return indexed
+def read_git_file(commit: str, relative_path: str) -> bytes:
+    """Read one reviewed repository file directly from a Git milestone."""
+    return subprocess.run(
+        ["git", "show", f"{commit}:{relative_path}"],
+        cwd=REPOSITORY,
+        check=True,
+        capture_output=True,
+    ).stdout
 
 
-def validate_parameter(record: Dict[str, Any]) -> None:
-    """Check parameter values without conflating JSON booleans and numbers."""
-    parameter_type = record["type"]
-    values = (record["code_default"], record["mapping_launch_value"])
-    validators = {
-        "bool": lambda value: type(value) is bool,
-        "int": lambda value: type(value) is int,
-        "float": lambda value: type(value) is float,
-        "double": lambda value: type(value) is float,
-        "string": lambda value: type(value) is str,
-        "double_array": lambda value: (
-            type(value) is list
-            and all(type(item) is float for item in value)),
-    }
-    require(parameter_type in validators,
-            f"unsupported parameter type: {parameter_type}")
-    for value in values:
-        require(
-            validators[parameter_type](value),
-            f"{record['name']} value {value!r} is not {parameter_type}")
-    require(type(record["unit"]) is str and bool(record["unit"]),
-            f"{record['name']} lacks a unit")
+def list_git_files(commit: str, directory: str) -> List[str]:
+    """List every reviewed file below one repository directory."""
+    output = subprocess.run(
+        ["git", "ls-tree", "-r", "--name-only", commit, "--", directory],
+        cwd=REPOSITORY,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return sorted(line for line in output.splitlines() if line)
 
 
-def verify_manifest_shape(manifest: Dict[str, Any]) -> None:
-    """Verify schema, inventory counts, unique keys, and approved D2-9."""
-    expected_top_level = {
-        "schema_version", "legacy_source_commit", "scope", *EXPECTED_COUNTS}
-    require(set(manifest) == expected_top_level,
-            "manifest top-level fields differ")
+def list_current_files(directory: str) -> List[str]:
+    """List every current regular file below one repository directory."""
+    root = REPOSITORY / directory
+    require(root.is_dir(), f"missing frozen resource directory: {directory}")
+    return sorted(
+        path.relative_to(REPOSITORY).as_posix()
+        for path in root.rglob("*")
+        if path.is_file()
+    )
+
+
+def verify_canonical_identity() -> None:
+    """Keep the task-1.5 manifest and its SHA inventory byte-for-byte frozen."""
     require(
-        type(manifest["schema_version"]) is int
-        and manifest["schema_version"] == 1,
-        "schema_version must be integer 1")
+        MANIFEST_PATH.read_bytes()
+        == read_git_file(REFERENCE_BASELINE_HEAD, MANIFEST_RELATIVE_PATH),
+        "canonical ROS1 interface manifest identity differs",
+    )
+    require(
+        SHA256SUMS_PATH.read_bytes()
+        == read_git_file(REFERENCE_BASELINE_HEAD, SHA256SUMS_RELATIVE_PATH),
+        "sensor-frontend SHA256SUMS identity differs",
+    )
+
+
+def verify_frozen_resources() -> None:
+    """Compare unchanged launch, config, message, RViz, and package resources."""
+    for directory in FROZEN_RESOURCE_DIRECTORIES:
+        expected_files = list_git_files(PHASE2_START_HEAD, directory)
+        actual_files = list_current_files(directory)
+        require(
+            actual_files == expected_files,
+            f"{directory} resource inventory differs",
+        )
+        for relative_path in expected_files:
+            require(
+                (REPOSITORY / relative_path).read_bytes()
+                == read_git_file(PHASE2_START_HEAD, relative_path),
+                f"frozen resource differs: {relative_path}",
+            )
+    for relative_path in FROZEN_RESOURCE_FILES:
+        path = REPOSITORY / relative_path
+        require(path.is_file(), f"missing frozen resource: {relative_path}")
+        require(
+            path.read_bytes()
+            == read_git_file(PHASE2_START_HEAD, relative_path),
+            f"frozen resource differs: {relative_path}",
+        )
+
+
+def find_matching_delimiter(
+    text: str,
+    opening_index: int,
+    opening: str,
+    closing: str,
+) -> int:
+    """Find one balanced delimiter while ignoring quoted C++ characters."""
+    require(
+        opening_index < len(text) and text[opening_index] == opening,
+        f"expected opening delimiter {opening!r}",
+    )
+    depth = 0
+    quote = ""
+    escaped = False
+    for index in range(opening_index, len(text)):
+        character = text[index]
+        if quote:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == quote:
+                quote = ""
+            continue
+        if character in ("'", '"'):
+            quote = character
+            continue
+        if character == opening:
+            depth += 1
+        elif character == closing:
+            depth -= 1
+            if depth == 0:
+                return index
+    raise AssertionError(f"unterminated delimiter {opening!r}")
+
+
+def normalize_cpp(source: str) -> str:
+    """Remove formatting differences from one frozen C++ interface fragment."""
+    return re.sub(r"\s+", "", source)
+
+
+def normalize_published_interface(
+    source: str,
+    remove_legacy_counter: bool = False,
+) -> str:
+    """Normalize one function and only remove its reviewed baseline counter."""
+    normalized = normalize_cpp(source)
+    expected_count = 1 if remove_legacy_counter else 0
+    require(
+        normalized.count(LEGACY_COUNTER_STEP) == expected_count,
+        "legacy publish-counter allowance differs",
+    )
+    if remove_legacy_counter:
+        return normalized.replace(LEGACY_COUNTER_STEP, "", 1)
+    return normalized
+
+
+def extract_calls(source: str, pattern: str) -> List[str]:
+    """Extract every balanced C++ call beginning with one regular expression."""
+    calls: List[str] = []
+    for match in re.finditer(pattern, source):
+        opening_index = source.find("(", match.end())
+        require(opening_index >= 0, f"call has no argument list: {pattern}")
+        closing_index = find_matching_delimiter(
+            source, opening_index, "(", ")")
+        calls.append(normalize_cpp(source[match.start():closing_index + 1]))
+    return calls
+
+
+def extract_function(source: str, name: str) -> str:
+    """Extract the unique textual definition of one reviewed C++ function."""
+    definitions: List[str] = []
+    for match in re.finditer(rf"\b{re.escape(name)}\b", source):
+        opening_parenthesis = source.find("(", match.end())
+        if opening_parenthesis < 0:
+            continue
+        closing_parenthesis = find_matching_delimiter(
+            source, opening_parenthesis, "(", ")")
+        opening_brace = closing_parenthesis + 1
+        while opening_brace < len(source) and source[opening_brace].isspace():
+            opening_brace += 1
+        if opening_brace >= len(source) or source[opening_brace] != "{":
+            continue
+        closing_brace = find_matching_delimiter(
+            source, opening_brace, "{", "}")
+        definitions.append(source[match.start():closing_brace + 1])
+    require(
+        len(definitions) == 1,
+        f"function definition count differs: {name}",
+    )
+    return definitions[0]
+
+
+def extract_region(source: str, start_marker: str, end_marker: str) -> str:
+    """Extract one source region delimited by reviewed stable comments."""
+    start = source.find(start_marker)
+    require(start >= 0, f"missing source marker: {start_marker}")
+    end = source.find(end_marker, start + len(start_marker))
+    require(end >= 0, f"missing source marker: {end_marker}")
+    return source[start:end]
+
+
+def extract_following_block(source: str, marker: str) -> str:
+    """Extract the unique braced branch immediately following one marker."""
+    require(source.count(marker) == 1, f"branch marker count differs: {marker}")
+    start = source.find(marker)
+    opening_brace = source.find("{", start + len(marker))
+    require(opening_brace >= 0, f"branch has no body: {marker}")
+    closing_brace = find_matching_delimiter(
+        source, opening_brace, "{", "}")
+    return source[opening_brace:closing_brace + 1]
+
+
+def extract_condition_with_block(source: str, condition: str) -> str:
+    """Extract one reviewed condition together with its complete branch body."""
+    require(source.count(condition) == 1,
+            f"condition marker count differs: {condition}")
+    start = source.find(condition)
+    block = extract_following_block(source, condition)
+    block_start = source.find(block, start + len(condition))
+    require(block_start >= 0, f"condition has no branch body: {condition}")
+    return source[start:block_start + len(block)]
+
+
+def extract_case_region(source: str, marker: str) -> str:
+    """Extract the unique switch case from its label through its break."""
+    require(source.count(marker) == 1, f"case marker count differs: {marker}")
+    start = source.find(marker)
+    end = source.find("break;", start + len(marker))
+    require(end >= 0, f"case has no break: {marker}")
+    next_case = source.find("case ", start + len(marker))
+    require(next_case < 0 or end < next_case,
+            f"case reaches another label before break: {marker}")
+    return source[start:end + len("break;")]
+
+
+def verify_canonical_decisions(manifest: Dict[str, Any]) -> None:
+    """Document the three reviewed translations from the frozen manifest."""
     require(manifest["legacy_source_commit"] == PHASE2_START_HEAD,
             "legacy source commit differs")
-
-    scope = manifest["scope"]
-    require(scope["package"] == "fast_lio", "scope package differs")
-    require(scope["package_version"] == "0.0.0",
-            "scope package version differs")
-    require(
-        type(scope["ros_major"]) is int and scope["ros_major"] == 1,
-        "scope ROS major differs")
-    require(scope["application_interfaces_only"] is True,
-            "scope must remain application-only")
-    require(
-        scope["logs_inventory"]
-        == "selected_compatibility_events_not_exhaustive",
-        "log inventory scope differs")
-    require(
-        scope["install_inventory"]
-        == "logical_surfaces_with_generated_message_bindings_"
-        "grouped_by_message_type",
-        "install inventory scope differs")
-
-    indexes: Dict[str, Dict[Tuple[Any, ...], Dict[str, Any]]] = {}
-    for section, count in EXPECTED_COUNTS.items():
-        records = manifest[section]
-        require(type(records) is list, f"{section} must be a list")
-        require(len(records) == count, f"{section} count differs")
-        if section in UNIQUE_FIELDS:
-            indexes[section] = index_unique(
-                records, UNIQUE_FIELDS[section], section)
-    for parameter in manifest["parameters"]:
-        validate_parameter(parameter)
-
-    actual_topics = {
-        (record["direction"], record["default_name"],
-         record["type"], record["queue_size"])
-        for record in manifest["topics"]
-    }
-    require(actual_topics == TOPICS, "topic graph differs")
-    require(
-        {record["logical_path"] for record in manifest["install_surfaces"]}
-        == INSTALL_PATHS,
-        "install surface inventory differs")
-
-    imu_file = indexes["files"][("Log/imu.txt",)]
+    require(len(manifest["parameters"]) == 32
+            and len(manifest["topics"]) == 8
+            and len(manifest["logs"]) == 10,
+            "canonical ROS1 inventory differs")
+    imu_files = [
+        record for record in manifest["files"]
+        if record["path"] == "Log/imu.txt"
+    ]
+    require(len(imu_files) == 1, "canonical imu.txt record differs")
+    imu_file = imu_files[0]
     require(imu_file["legacy"] == {
         "creation": "after_imu_initialization", "content": "empty"},
         "legacy imu.txt behavior differs")
@@ -231,64 +321,478 @@ def verify_manifest_shape(manifest: Dict[str, Any]) -> None:
             "D2-9 identity differs")
 
 
-def verify_legacy_tree() -> None:
-    """Allow only the reviewed D2-6 stabilization in the legacy source tree."""
-    protected_paths = (
-        "src", "include", "launch", "config", "package.xml", "msg")
-    result = subprocess.run(
-        [
-            "git", "diff", "--quiet", PHASE2_START_HEAD, "--",
-            *protected_paths,
-            f":(exclude){D2_6_STABILIZATION_PATH}",
-        ],
-        cwd=REPOSITORY)
-    require(result.returncode == 0,
-            "legacy production tree has a non-D2-6 difference")
-    untracked = subprocess.run(
-        [
-            "git", "ls-files", "--others", "--exclude-standard", "--",
-            *protected_paths,
-        ],
-        cwd=REPOSITORY, check=True, capture_output=True, text=True)
-    require(not untracked.stdout.strip(),
-            "legacy production tree contains untracked files")
+def require_preserved_calls(
+    source: str,
+    baseline: str,
+    pattern: str,
+    count: int,
+    label: str,
+) -> None:
+    """Require one source-wide call inventory to equal its frozen baseline."""
+    current = sorted(extract_calls(source, pattern))
+    expected = sorted(extract_calls(baseline, pattern))
+    require(current == expected and len(current) == count,
+            f"{label} call inventory differs")
 
-    baseline_source = subprocess.run(
-        [
-            "git", "show",
-            f"{PHASE2_START_HEAD}:{D2_6_STABILIZATION_PATH}",
-        ],
-        cwd=REPOSITORY, check=True, capture_output=True).stdout
+
+def verify_node_parameters_topics(production_override: str = "") -> None:
+    """Compare the final node, parameters, and topic graph to the canonical."""
+    production = production_override or production_source_text()
+    baseline = read_git_file(
+        PHASE2_START_HEAD, "src/laserMapping.cpp").decode("utf-8")
+    contracts = (
+        ("parameters", r"(?:\.|->)\s*param\b", 32),
+        ("subscriptions", r"(?:\.|->)\s*subscribe\b", 2),
+        ("publishers", r"(?:\.|->)\s*advertise\b", 6),
+        ("getParam", r"(?:\.|->)\s*getParam\b", 0),
+        ("getParamCached", r"(?:\.|->)\s*getParamCached\b", 0),
+        ("setParam", r"(?:\.|->)\s*setParam\b", 0),
+        ("hasParam", r"(?:\.|->)\s*hasParam\b", 0),
+        ("deleteParam", r"(?:\.|->)\s*deleteParam\b", 0),
+        ("searchParam", r"(?:\.|->)\s*searchParam\b", 0),
+        (
+            "ros::param APIs",
+            r"\bros\s*::\s*param\s*::\s*[A-Za-z_]\w*\b",
+            0,
+        ),
+        ("node initialization", r"\bros\s*::\s*init\b", 1),
+        ("main-loop rate", r"\bros\s*::\s*Rate\b", 1),
+        ("spinner", r"\bros\s*::\s*spinOnce\b", 1),
+    )
+    for label, pattern, count in contracts:
+        require_preserved_calls(
+            production, baseline, pattern, count, label)
+
+
+def verify_point_cloud_aliases(common_override: str = "") -> None:
+    """Lock the point payload and cloud aliases used by both published clouds."""
+    source = common_override or (
+        REPOSITORY / "include/common_lib.h").read_text(encoding="utf-8")
+    point_type_declarations = re.findall(
+        r"^[ \t]*typedef[ \t]+[^;\n]+[ \t]+PointType[ \t]*;[ \t]*$",
+        source,
+        re.MULTILINE,
+    )
+    cloud_declarations = re.findall(
+        r"^[ \t]*typedef[ \t]+[^;\n]+[ \t]+PointCloudXYZI[ \t]*;[ \t]*$",
+        source,
+        re.MULTILINE,
+    )
     require(
-        hashlib.sha256(baseline_source).hexdigest()
-        == D2_6_BASELINE_SHA256,
-        "D2-6 baseline source identity differs")
-
-    stabilized_path = REPOSITORY / D2_6_STABILIZATION_PATH
-    require(stabilized_path.is_file(), "D2-6 stabilized source is missing")
+        len(point_type_declarations) == 1
+        and normalize_cpp(point_type_declarations[0])
+        == "typedefpcl::PointXYZINormalPointType;",
+        "PointType alias differs",
+    )
     require(
-        hashlib.sha256(stabilized_path.read_bytes()).hexdigest()
-        == D2_6_SOURCE_SHA256,
-        "D2-6 stabilized source identity differs")
+        len(cloud_declarations) == 1
+        and normalize_cpp(cloud_declarations[0])
+        == "typedefpcl::PointCloud<PointType>PointCloudXYZI;",
+        "PointCloudXYZI alias differs",
+    )
 
-    patch = subprocess.run(
-        [
-            "git", "--no-pager", "diff", "--no-ext-diff", "--no-textconv",
-            "--no-color", "--binary", "--full-index", "--src-prefix=a/",
-            "--dst-prefix=b/", PHASE2_START_HEAD, "--",
-            D2_6_STABILIZATION_PATH,
-        ],
-        cwd=REPOSITORY, check=True, capture_output=True).stdout
+
+def identifier_line_inventory(source: str, identifier: str) -> List[str]:
+    """Return every normalized source line that names one global interface."""
+    pattern = re.compile(rf"\b{re.escape(identifier)}\b")
+    return [
+        normalize_cpp(line)
+        for line in source.splitlines()
+        if pattern.search(line)
+    ]
+
+
+def verify_node_output_contract(source: str, baseline: str) -> None:
+    """Lock path metadata, cloud conversions, and both binary PCD outputs."""
     require(
-        hashlib.sha256(patch).hexdigest() == D2_6_PATCH_SHA256,
-        "D2-6 stabilization patch differs")
+        not re.search(r"\b(?:publish_count|PUBFRAME_PERIOD)\b", source),
+        "removed publish counter was reintroduced",
+    )
+    for function_name in PRESERVED_PUBLISH_FUNCTIONS:
+        current_function = extract_function(source, function_name)
+        baseline_function = extract_function(baseline, function_name)
+        require(
+            normalize_published_interface(current_function)
+            == normalize_published_interface(
+                baseline_function,
+                function_name in LEGACY_COUNTER_FUNCTIONS,
+            ),
+            f"published-data function differs: {function_name}",
+        )
 
-    index_entry = subprocess.run(
-        ["git", "ls-files", "--stage", "--", D2_6_STABILIZATION_PATH],
-        cwd=REPOSITORY, check=True, capture_output=True,
-        text=True).stdout.strip()
-    require(index_entry.startswith("100644 "),
-            "D2-6 stabilized source mode differs")
+    current_globals = normalize_cpp(extract_region(
+        source, "nav_msgs::Path", "geometry_msgs::Quaternion"))
+    baseline_globals = normalize_cpp(extract_region(
+        baseline, "nav_msgs::Path", "geometry_msgs::Quaternion"))
+    require(
+        current_globals == baseline_globals
+        == "nav_msgs::Pathpath;nav_msgs::OdometryodomAftMapped;",
+        "published message default construction differs",
+    )
+
+    current_path = normalize_cpp(extract_region(
+        source, "path.header.stamp", "/*** variables definition ***/"))
+    baseline_path = normalize_cpp(extract_region(
+        baseline, "path.header.stamp", "/*** variables definition ***/"))
+    require(
+        current_path == baseline_path
+        == (
+            "path.header.stamp=ros::Time::now();"
+            'path.header.frame_id="camera_init";'
+        ),
+        "/path main initialization block differs",
+    )
+    for identifier in ("path", "odomAftMapped"):
+        require(
+            identifier_line_inventory(source, identifier)
+            == identifier_line_inventory(baseline, identifier),
+            f"{identifier} global use inventory differs",
+        )
+
+    world_function = extract_function(source, "publish_frame_world")
+    normalized_world = normalize_cpp(world_function)
+    require(
+        normalized_world.count("pcdFile(") == 1
+        and normalized_world.count(".writeBinary(") == 1,
+        "scans_N PCD mapping/write count differs",
+    )
+    require_fragments(
+        normalized_world,
+        "scans_N binary PCD",
+        (
+            "stringall_points_dir=runtime_paths.pcdFile("
+            '"scans_"+to_string(pcd_index)+".pcd");',
+            "if(pcd_writer.writeBinary("
+            "all_points_dir,*pcl_wait_save)==0)",
+        ),
+    )
+
+    exit_block = extract_condition_with_block(source, EXIT_PCD_CONDITION)
+    baseline_exit_block = extract_condition_with_block(
+        baseline, EXIT_PCD_CONDITION)
+    normalized_exit = normalize_cpp(exit_block)
+    require(
+        normalized_exit == normalize_cpp(baseline_exit_block),
+        "exit scans.pcd save block differs",
+    )
+    require(
+        normalized_exit.count("pcdFile(") == 1
+        and normalized_exit.count(".writeBinary(") == 1,
+        "exit scans.pcd mapping/write count differs",
+    )
+    require_fragments(
+        normalized_exit,
+        "exit binary scans.pcd",
+        (
+            EXIT_PCD_CONDITION.replace(" ", ""),
+            'stringfile_name=string("scans.pcd");',
+            "stringall_points_dir=runtime_paths->pcdFile(file_name);",
+            "if(pcd_writer.writeBinary("
+            "all_points_dir,*pcl_wait_save)==0)",
+        ),
+    )
+
+
+def verify_published_data_and_tf(
+    manifest: Dict[str, Any],
+    production_override: str = "",
+) -> None:
+    """Keep publication fields, activation, and the single dynamic TF stable."""
+    source = (REPOSITORY / "src/laserMapping.cpp").read_text(
+        encoding="utf-8")
+    production = production_override or production_source_text()
+    baseline = read_git_file(
+        PHASE2_START_HEAD, "src/laserMapping.cpp").decode("utf-8")
+    verify_node_output_contract(source, baseline)
+
+    start_marker = "/******* Publish odometry *******/"
+    end_marker = "/*** Debug variables ***/"
+    require(
+        normalize_cpp(extract_region(source, start_marker, end_marker))
+        == normalize_cpp(extract_region(baseline, start_marker, end_marker)),
+        "publication activation block differs",
+    )
+    require(len(extract_calls(
+        production, r"\.\s*sendTransform\b")) == 1,
+            "dynamic transform count differs")
+    require(
+        "StaticTransformBroadcaster" not in production
+        and "static_transform_publisher" not in production,
+        "a static transform interface was added",
+    )
+    require(
+        "advertiseService" not in production
+        and "serviceClient" not in production
+        and "actionlib" not in production,
+        "a service or action interface was added",
+    )
+    require(len(manifest["published_data"]) == 4,
+            "published-data manifest count differs")
+    require(len(manifest["dynamic_transforms"]) == 1,
+            "dynamic-transform manifest count differs")
+    require(not manifest["static_transforms"],
+            "static-transform manifest must remain empty")
+    require(not manifest["services"] and not manifest["actions"],
+            "service/action manifest must remain empty")
+
+
+def require_fragments(
+    source: str,
+    event: str,
+    fragments: Sequence[str],
+) -> None:
+    """Require every source fragment that proves one selected interface event."""
+    for fragment in fragments:
+        require(fragment in source,
+                f"{event} source evidence differs: {fragment}")
+
+
+def verify_selected_logs(
+    manifest: Dict[str, Any],
+    node_override: str = "",
+) -> None:
+    """Verify the ten selected log levels and their final trigger evidence."""
+    expected_events = {
+        "livox_point_count_mismatch",
+        "lidar_timestamp_rollback",
+        "corrected_imu_timestamp_rollback",
+        "lidar_imu_difference_over_10_seconds_without_self_sync",
+        "self_sync_established",
+        "unsupported_lidar_or_invalid_preprocess_config",
+        "output_directory_or_required_log_open_failure",
+        "resolved_output_directory",
+        "imu_initialization_complete",
+        "pcd_write_failure",
+    }
+    records = {record["event"]: record for record in manifest["logs"]}
+    require(set(records) == expected_events,
+            "selected log event inventory differs")
+
+    node = node_override or (
+        REPOSITORY / "src/laserMapping.cpp").read_text(encoding="utf-8")
+    adapter = (
+        REPOSITORY / "src/ros1/mid360_message_adapter.cpp").read_text(
+            encoding="utf-8")
+    frontend = (REPOSITORY / "src/core/sensor_frontend.cpp").read_text(
+        encoding="utf-8")
+    runtime_paths = (REPOSITORY / "src/ros1/runtime_paths.cpp").read_text(
+        encoding="utf-8")
+    lidar_logs = extract_function(node, "log_lidar_push_result")
+    imu_logs = extract_function(node, "log_imu_push_result")
+
+    require_fragments(
+        adapter,
+        "livox_point_count_mismatch",
+        ("message.point_num != message.points.size()", "ROS_ERROR_STREAM("),
+    )
+    lidar_rollback_branch = extract_following_block(
+        lidar_logs, "ResetReason::kLidarRawTimeRollback")
+    require_fragments(
+        lidar_rollback_branch,
+        "lidar_timestamp_rollback",
+        ('ROS_ERROR("lidar loop back, start new frontend epoch")',),
+    )
+    # D2-4 intentionally detects rollback in the raw IMU clock domain. This is
+    # the reviewed final evidence for the canonical corrected-time warning.
+    imu_rollback_case = extract_case_region(
+        imu_logs, "case fast_lio::core::ResetReason::kImuRawTimeRollback:")
+    require_fragments(
+        imu_rollback_case,
+        "corrected_imu_timestamp_rollback",
+        ('ROS_WARN("imu loop back, start new frontend epoch")',),
+    )
+
+    require_fragments(
+        frontend,
+        "lidar_imu_difference_over_10_seconds_without_self_sync",
+        (
+            "kUnsynchronizedWarningThresholdSeconds = 10.0",
+            "sensorTimeDifferenceWarning(",
+            "config_.self_sync_enabled",
+            "latest_corrected_imu_time_seconds_",
+            "imu_queue_.empty()",
+        ),
+    )
+    unsynchronized_warning_branch = extract_following_block(
+        lidar_logs, "result.sensor_time_difference_warning.has_value()")
+    require_fragments(
+        unsynchronized_warning_branch,
+        "lidar_imu_difference_over_10_seconds_without_self_sync",
+        (
+            "printf(",
+            '"IMU and LiDAR not Synced, IMU time: %lf, '
+            'lidar header time: %lf \\n"',
+        ),
+    )
+
+    # D2-4 retains the canonical latest-corrected-IMU self-sync comparison.
+    require_fragments(
+        frontend,
+        "self_sync_established",
+        (
+            "shouldEstablishSelfSync(",
+            "latest_corrected_imu_time_seconds_",
+            "> 1.0",
+        ),
+    )
+    self_sync_branch = extract_following_block(
+        lidar_logs, "ResetReason::kSelfSyncEstablished")
+    require_fragments(
+        self_sync_branch,
+        "self_sync_established",
+        (
+            "printf(",
+            '"Self sync IMU and LiDAR established a new frontend epoch\\n"',
+        ),
+    )
+
+    require_fragments(
+        node,
+        "unsupported_lidar_or_invalid_preprocess_config",
+        (
+            "lidar_type != 1",
+            "Unsupported preprocess/lidar_type",
+            "Invalid Mid-360 preprocessing configuration",
+            "ROS_FATAL(",
+        ),
+    )
+    require_fragments(
+        runtime_paths,
+        "output_directory_or_required_log_open_failure",
+        ("Cannot create FAST-LIO output directory", "std::runtime_error"),
+    )
+    require_fragments(
+        node,
+        "output_directory_or_required_log_open_failure",
+        (
+            "Cannot open runtime position log",
+            "Cannot open debug logs",
+            "ROS_FATAL(",
+        ),
+    )
+    require_fragments(
+        node,
+        "resolved_output_directory",
+        ("FAST-LIO output directory: %s", "ROS_INFO("),
+    )
+    initialization_completed_branch = extract_following_block(
+        node, "process_result.initialization_completed")
+    require_fragments(
+        initialization_completed_branch,
+        "imu_initialization_complete",
+        ('ROS_INFO("IMU Initial Done")',),
+    )
+    require_fragments(
+        node,
+        "pcd_write_failure",
+        ("writeBinary(", "Failed to save PCD to %s", "ROS_ERROR("),
+    )
+
+
+def production_source_files() -> List[Path]:
+    """List current production C/C++ sources without tests or documentation."""
+    extensions = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp"}
+    files: List[Path] = []
+    for directory in ("src", "include"):
+        files.extend(
+            path
+            for path in (REPOSITORY / directory).rglob("*")
+            if path.is_file() and path.suffix in extensions
+        )
+    return sorted(files)
+
+
+def production_source_text() -> str:
+    """Join production C/C++ sources for repository-wide ROS interface scans."""
+    return "\n".join(
+        path.read_text(encoding="utf-8", errors="replace")
+        for path in production_source_files()
+    )
+
+
+def verify_runtime_timing_contract(source: str, baseline: str) -> None:
+    """Lock the timing CSV and its ready-group preprocessing measurement."""
+    current_csv_calls = [
+        call
+        for call in extract_calls(source, r"\bfprintf\b")
+        if call.startswith("fprintf(fp2,")
+    ]
+    baseline_csv_calls = [
+        call
+        for call in extract_calls(baseline, r"\bfprintf\b")
+        if call.startswith("fprintf(fp2,")
+    ]
+    require(
+        len(current_csv_calls) == 2
+        and current_csv_calls == baseline_csv_calls,
+        "runtime timing CSV header or row format differs",
+    )
+
+    ready_group_region = normalize_cpp(extract_region(
+        source,
+        "if (measurement_action !=",
+        "status = ros::ok();",
+    ))
+    ordered_steps = (
+        "fast_lio::core::MeasurementGroup&measurement="
+        "*measurement_result.measurement;",
+        "constdoublecurrent_preprocessing_duration_seconds="
+        "measurement_result.preprocessing_duration_seconds.value_or(0.0);",
+        "s_plot11[time_log_counter]="
+        "current_preprocessing_duration_seconds;",
+        "time_log_counter++;",
+    )
+    positions: List[int] = []
+    for step in ordered_steps:
+        require(
+            ready_group_region.count(step) == 1,
+            f"runtime timing ready-group step differs: {step}",
+        )
+        positions.append(ready_group_region.find(step))
+    require(
+        positions == sorted(positions),
+        "runtime timing ready-group step order differs",
+    )
+
+
+def verify_runtime_files(manifest: Dict[str, Any]) -> None:
+    """Verify preserved output paths and the sole D2-9 file removal."""
+    runtime_path = "src/ros1/runtime_paths.cpp"
+    runtime_source = (REPOSITORY / runtime_path).read_bytes()
+    require(
+        runtime_source == read_git_file(PHASE2_START_HEAD, runtime_path),
+        "runtime output-directory implementation differs",
+    )
+
+    node = (REPOSITORY / "src/laserMapping.cpp").read_text(encoding="utf-8")
+    baseline_node = read_git_file(
+        PHASE2_START_HEAD, "src/laserMapping.cpp").decode("utf-8")
+    verify_runtime_timing_contract(node, baseline_node)
+    actual_log_files = set(re.findall(
+        r'(?:->|\.)logFile\(\s*"([^"]+)"', node))
+    expected_log_files = {
+        "mat_pre.txt",
+        "mat_out.txt",
+        "dbg.txt",
+        "pos_log.txt",
+        "fast_lio_time_log.csv",
+    }
+    require(actual_log_files == expected_log_files,
+            "runtime log file inventory differs")
+
+    imu_references = [
+        path.relative_to(REPOSITORY).as_posix()
+        for path in production_source_files()
+        if "imu.txt" in path.read_text(encoding="utf-8", errors="replace")
+    ]
+    require(not imu_references,
+            f"D2-9 imu.txt remains in production: {imu_references}")
+    phase2_files = {
+        record["path"]
+        for record in manifest["files"]
+        if record["path"] != "Log/imu.txt"
+    }
+    require(len(phase2_files) == 9, "phase-2 runtime file count differs")
 
 
 def verify_pose6d(manifest: Dict[str, Any]) -> None:
@@ -309,38 +813,91 @@ def verify_pose6d(manifest: Dict[str, Any]) -> None:
             "Pose6D manifest MD5 differs")
 
 
-def require_install_mapping(
+def extract_install_entries(
     install_plan: str,
-    destination: str,
-    source_name: str,
-) -> None:
-    """Require one logical mapping in Catkin's generated install script."""
+) -> List[Tuple[str, str, str]]:
+    """Flatten Catkin file-install blocks into destination/type/source names."""
     pattern = re.compile(
         r'file\(INSTALL DESTINATION "\$\{CMAKE_INSTALL_PREFIX\}/'
-        + re.escape(destination)
-        + r'" TYPE [A-Z_]+ FILES(?P<files>.*?)\)',
-        re.DOTALL)
-    matches = [
-        match.group("files")
-        for match in pattern.finditer(install_plan)
-        if f'/{source_name}"' in match.group("files")
+        r'(?P<destination>[^"]+)" TYPE (?P<type>[A-Z_]+) '
+        r'FILES(?P<files>.*?)\)',
+        re.DOTALL,
+    )
+    matches = list(pattern.finditer(install_plan))
+    require(
+        len(matches)
+        == install_plan.count('file(INSTALL DESTINATION "${CMAKE_INSTALL_PREFIX}/'),
+        "unparsed Catkin install block",
+    )
+    entries: List[Tuple[str, str, str]] = []
+    for match in matches:
+        for source in re.findall(r'"([^"]+)"', match.group("files")):
+            source_name = Path(source.rstrip("/")).name
+            entries.append(
+                (match.group("destination"), match.group("type"), source_name))
+    return entries
+
+
+def verify_install_inventory(install_plan: str) -> None:
+    """Reject every install entry outside the reviewed final inventory."""
+    entries = extract_install_entries(install_plan)
+    require(
+        len(entries) == len(CURRENT_INSTALL_ENTRIES)
+        and set(entries) == CURRENT_INSTALL_ENTRIES,
+        f"install entry inventory differs: {sorted(entries)}",
+    )
+
+
+def verify_exported_libraries(config: str) -> None:
+    """Allow only the two reviewed package-owned exported libraries."""
+    library_sets = re.findall(
+        r'^set\(libraries "([^"]*)"\)$', config, re.MULTILINE)
+    require(len(library_sets) == 1,
+            "catkin exported library declaration differs")
+    package_targets = [
+        library
+        for library in library_sets[0].split(";")
+        if library and not library.startswith("-l")
     ]
-    require(len(matches) == 1,
-            f"install mapping differs: {destination}/{source_name}")
+    require(
+        package_targets
+        == ["fast_lio_core_frontend", "fast_lio_core_preprocess"],
+        "catkin exported core target inventory differs",
+    )
 
 
 def verify_install_plan(build_directory: Path) -> None:
-    """Verify physical install mappings behind the logical manifest records."""
+    """Verify exact public install/export mappings and reject internal targets."""
     plan_path = build_directory / "cmake_install.cmake"
     require(plan_path.is_file(), f"missing install plan: {plan_path}")
     plan = plan_path.read_text(encoding="utf-8")
-    for destination, source_name in INSTALL_MAPPINGS:
-        require_install_mapping(plan, destination, source_name)
-    headers = sorted(
-        path.name
-        for path in (REPOSITORY / "include/fast_lio/core").glob("*.hpp"))
-    require(headers == ["mid360_preprocessor.hpp", "sensor_data.hpp"],
-            "public core header inventory differs")
+    verify_install_inventory(plan)
+    headers = {
+        path.relative_to(REPOSITORY / "include/fast_lio").as_posix()
+        for path in (REPOSITORY / "include/fast_lio").rglob("*")
+        if path.is_file()
+    }
+    require(headers == CURRENT_PUBLIC_HEADERS,
+            f"public core header inventory differs: {sorted(headers)}")
+
+    forbidden_install_tokens = (
+        "libfast_lio_core_imu.a",
+        "fast_lio_ros1_",
+        "fast_lio_core_frontend_testable",
+        "imu_processor.hpp",
+        "_test_access.hpp",
+    )
+    for token in forbidden_install_tokens:
+        require(token not in plan, f"internal install surface exposed: {token}")
+
+    config_path = (
+        build_directory
+        / "catkin_generated/installspace/fast_lioConfig.cmake")
+    require(config_path.is_file(), f"missing generated config: {config_path}")
+    config = config_path.read_text(encoding="utf-8")
+    verify_exported_libraries(config)
+    require("fast_lio_ros1_" not in config,
+            "catkin config exports an internal ROS target")
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -355,13 +912,19 @@ def main() -> int:
     arguments = parse_arguments()
     try:
         manifest = load_manifest()
-        verify_manifest_shape(manifest)
-        verify_legacy_tree()
+        verify_canonical_identity()
+        verify_canonical_decisions(manifest)
+        verify_frozen_resources()
+        verify_node_parameters_topics()
+        verify_point_cloud_aliases()
+        verify_published_data_and_tf(manifest)
+        verify_selected_logs(manifest)
+        verify_runtime_files(manifest)
         verify_pose6d(manifest)
         verify_install_plan(arguments.build_directory.resolve())
     except (
         AssertionError, KeyError, OSError, subprocess.CalledProcessError,
-        ValueError,
+        SyntaxError, TypeError, ValueError,
     ) as error:
         print(f"ROS1 interface manifest verification failed: {error}",
               file=sys.stderr)
