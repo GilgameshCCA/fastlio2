@@ -150,44 +150,58 @@ set_target_properties(fast_lio_core_imu PROPERTIES
 )
 fast_lio_enable_sanitizers(fast_lio_core_imu)
 
-add_library(fast_lio_core_mapping STATIC
+set(FAST_LIO_CORE_MAPPING_SOURCES
   src/core/local_map.cpp
   src/core/mapping_engine.cpp
   src/core/scan_to_map.cpp
   include/ikd-Tree/ikd_Tree.cpp
 )
-target_compile_features(fast_lio_core_mapping PUBLIC cxx_std_17)
-target_include_directories(fast_lio_core_mapping
-  PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/core>
-  PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/include/ikd-Tree
-)
-target_link_libraries(fast_lio_core_mapping
-  PUBLIC
-    fast_lio_core_imu
-  PRIVATE
-    Eigen3::Eigen
-    fast_lio::pcl_common
-    OpenMP::OpenMP_CXX
-    ${PCL_LIBRARIES}
-    Threads::Threads
-)
-target_compile_definitions(fast_lio_core_mapping PRIVATE
-  MP_PROC_NUM=${FAST_LIO_MP_PROC_NUM}
-)
-if(FAST_LIO_MP_ENABLED)
-  target_compile_definitions(fast_lio_core_mapping PRIVATE MP_EN)
-endif()
-set_target_properties(fast_lio_core_mapping PROPERTIES
-  POSITION_INDEPENDENT_CODE ON
-)
-fast_lio_enable_sanitizers(fast_lio_core_mapping)
-if(FAST_LIO_BUILD_TESTS)
-  target_compile_definitions(fast_lio_core_mapping PRIVATE
-    FAST_LIO_MAPPING_ENGINE_TESTING
+
+# Applies identical algorithm build settings to one mapping archive.
+function(fast_lio_configure_mapping_core target_name)
+  target_compile_features(${target_name} PUBLIC cxx_std_17)
+  target_include_directories(${target_name}
+    PUBLIC
+      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/core>
+    PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/include
+      ${CMAKE_CURRENT_SOURCE_DIR}/include/ikd-Tree
   )
+  target_link_libraries(${target_name}
+    PUBLIC
+      fast_lio_core_imu
+    PRIVATE
+      Eigen3::Eigen
+      fast_lio::pcl_common
+      OpenMP::OpenMP_CXX
+      ${PCL_LIBRARIES}
+      Threads::Threads
+  )
+  target_compile_definitions(${target_name} PRIVATE
+    MP_PROC_NUM=${FAST_LIO_MP_PROC_NUM}
+  )
+  if(FAST_LIO_MP_ENABLED)
+    target_compile_definitions(${target_name} PRIVATE MP_EN)
+  endif()
+  set_target_properties(${target_name} PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+  )
+  fast_lio_enable_sanitizers(${target_name})
+endfunction()
+
+add_library(fast_lio_core_mapping STATIC
+  ${FAST_LIO_CORE_MAPPING_SOURCES}
+)
+fast_lio_configure_mapping_core(fast_lio_core_mapping)
+get_target_property(
+  FAST_LIO_MAPPING_PRODUCTION_DEFINITIONS
+  fast_lio_core_mapping
+  COMPILE_DEFINITIONS
+)
+if("FAST_LIO_MAPPING_ENGINE_TESTING"
+   IN_LIST FAST_LIO_MAPPING_PRODUCTION_DEFINITIONS)
+  message(FATAL_ERROR
+    "fast_lio_core_mapping must keep the production class definition")
 endif()
 
 set(FAST_LIO_CMAKE_INSTALL_DIR
@@ -230,6 +244,14 @@ if(FAST_LIO_BUILD_TESTS)
   if(NOT FAST_LIO_SHA256SUM_EXECUTABLE)
     message(FATAL_ERROR "sha256sum is required for fixture verification")
   endif()
+  add_library(fast_lio_core_mapping_testable STATIC
+    ${FAST_LIO_CORE_MAPPING_SOURCES}
+  )
+  fast_lio_configure_mapping_core(fast_lio_core_mapping_testable)
+  target_compile_definitions(fast_lio_core_mapping_testable PUBLIC
+    FAST_LIO_MAPPING_ENGINE_TESTING
+  )
+
   add_library(fast_lio_core_frontend_testable STATIC
     src/core/sensor_frontend.cpp
   )
@@ -324,14 +346,13 @@ if(FAST_LIO_BUILD_TESTS)
   )
   target_compile_definitions(mapping_engine_test PRIVATE
     FAST_LIO_SHA256SUM_EXECUTABLE="${FAST_LIO_SHA256SUM_EXECUTABLE}"
-    FAST_LIO_MAPPING_ENGINE_TESTING
     FAST_LIO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
   )
   target_include_directories(mapping_engine_test PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/core
   )
   target_link_libraries(mapping_engine_test PRIVATE
-    fast_lio_core_mapping
+    fast_lio_core_mapping_testable
   )
   fast_lio_enable_sanitizers(mapping_engine_test)
 

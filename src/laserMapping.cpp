@@ -893,7 +893,7 @@ int main(int argc, char** argv) {
                 timings.total_seconds / frame_num;
             average_icp =
                 average_icp * (frame_num - 1) / frame_num +
-                timings.measurement_update_seconds / frame_num;
+                timings.pre_map_commit_seconds / frame_num;
             average_match =
                 average_match * (frame_num - 1) / frame_num +
                 timings.matching_seconds / frame_num;
@@ -926,7 +926,7 @@ int main(int argc, char** argv) {
                 timings.imu_and_downsample_seconds,
                 average_match,
                 average_solve,
-                timings.measurement_update_seconds,
+                timings.pre_map_commit_seconds,
                 timings.map_incremental_seconds,
                 average_total,
                 average_icp,

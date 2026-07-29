@@ -486,6 +486,7 @@ MappingResult MappingEngine::process(
       measurement.lidar_begin_time_seconds -
           first_lidar_time_seconds >=
       mapping::kInitializationDurationSeconds;
+  const double map_commit_started = omp_get_wtime();
   try {
     const LocalMapInsertion inserted =
         impl_->scan_to_map.commitToMap(
@@ -568,6 +569,8 @@ MappingResult MappingEngine::process(
       solve_time_seconds;
   result.timings.measurement_update_seconds =
       update_finished - update_started;
+  result.timings.pre_map_commit_seconds =
+      map_commit_started - downsample_finished;
   result.timings.map_delete_seconds =
       map_update.deletion_duration_seconds;
   result.timings.total_seconds =

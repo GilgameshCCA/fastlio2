@@ -937,11 +937,16 @@ def verify_runtime_timing_contract(source: str, baseline: str) -> None:
         "legacy timing field semantics",
         (
             "timings.matching_seconds/frame_num;",
+            "timings.pre_map_commit_seconds/frame_num;",
             "(timings.jacobian_construction_seconds+"
             "timings.filter_solve_seconds)/frame_num;",
             "timings.jacobian_construction_seconds/frame_num;",
             "timings.map_incremental_seconds,0.0,",
         ),
+    )
+    require(
+        normalized.count("timings.pre_map_commit_seconds") == 2,
+        "ave ICP does not consistently use the legacy pre-map interval",
     )
 
 
@@ -1104,6 +1109,7 @@ def verify_install_plan(build_directory: Path) -> None:
         "libfast_lio_core_imu.a",
         "fast_lio_ros1_",
         "fast_lio_core_frontend_testable",
+        "fast_lio_core_mapping_testable",
         "imu_processor.hpp",
         "_test_access.hpp",
     )

@@ -505,6 +505,10 @@ void verifySuccessfulProcessSequence(
           updated.undistorted_imu_body.cloud != nullptr &&
           updated.undistorted_imu_body.cloud->points.data() ==
               updated.undistorted_imu_body.data &&
+          updated.timings.pre_map_commit_seconds >=
+              updated.timings.measurement_update_seconds &&
+          updated.timings.pre_map_commit_seconds <=
+              updated.timings.total_seconds &&
           updated.logical_stage_count == 5,
       "mapping engine complete update result changed");
 

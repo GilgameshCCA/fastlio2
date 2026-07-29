@@ -289,6 +289,8 @@ struct MappingTimingStatistics {
   double filter_solve_seconds = 0.0;
   // Complete iterated measurement update wall time.
   double measurement_update_seconds = 0.0;
+  // Legacy t3-t1 interval from downsampling through pre-map preparation.
+  double pre_map_commit_seconds = 0.0;
   // Incremental map insertion wall time.
   double map_incremental_seconds = 0.0;
   // Local cube box-deletion wall time.
