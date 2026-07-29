@@ -89,9 +89,11 @@ class ScanToMap {
       const ImuPointCloud& undistorted,
       double voxel_leaf_size);
 
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
   // Installs already-downsampled points for direct numeric fixture replay.
   void setDownsampledPointsForTesting(
       const mapping::PointVector& points);
+#endif
 
   // Fills IKFoM dynamic h/h_x using current frame and borrowed local map.
   void evaluate(

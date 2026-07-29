@@ -110,6 +110,7 @@ void ScanToMap::downsample(
   resetFrameStorage(downsampled_body_.size());
 }
 
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
 // Bypasses only the voxel filter for direct frozen measurement cases.
 void ScanToMap::setDownsampledPointsForTesting(
     const mapping::PointVector& points) {
@@ -121,6 +122,7 @@ void ScanToMap::setDownsampledPointsForTesting(
   downsampled_body_.is_dense = true;
   resetFrameStorage(points.size());
 }
+#endif
 
 // Restores current-frame logical sizes while preserving prewarmed capacities.
 void ScanToMap::resetFrameStorage(std::size_t point_count) {
