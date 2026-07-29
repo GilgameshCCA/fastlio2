@@ -401,7 +401,12 @@ def verify_mapping_adapter_boundary(source: str) -> None:
         "phase-3 MappingEngine adapter",
         (
             "std::unique_ptr<fast_lio::core::MappingEngine>mapping_engine;",
-            "mapping_engine->process(measurement,first_lidar_time)",
+            "output_request.undistorted_world="
+            "(scan_pub_en&&dense_pub_en)||pcd_save_en;",
+            "output_request.undistorted_imu_body="
+            "scan_pub_en&&scan_body_pub_en;",
+            "mapping_engine->process("
+            "measurement,first_lidar_time,output_request)",
             "fast_lio::ros1::coordinateMappingResult(",
         ),
     )
@@ -443,7 +448,6 @@ def verify_node_output_contract(source: str) -> None:
         "published message initialization",
         (
             "nav_msgs::Pathpath;",
-            "nav_msgs::OdometryodomAftMapped;",
             "path.header.stamp=ros::Time::now();",
             'path.header.frame_id="camera_init";',
         ),
@@ -455,13 +459,26 @@ def verify_node_output_contract(source: str) -> None:
         odometry_function,
         "current-frame Odometry and TF",
         (
-            'odomAftMapped.header.frame_id="camera_init";',
-            'odomAftMapped.child_frame_id="body";',
+            "fast_lio::ros1::makeOdometryMessage("
+            "lidar_end_time,result)",
+            "fast_lio::ros1::makeTransformMessage("
+            "lidar_end_time,result)",
+        ),
+    )
+    adapter_source = (
+        REPOSITORY / "src/ros1/mapping_result_adapter.cpp"
+    ).read_text(encoding="utf-8")
+    normalized_adapter = normalize_cpp(adapter_source)
+    require_fragments(
+        normalized_adapter,
+        "runtime-tested current-frame Odometry and TF conversion",
+        (
+            'output.header.frame_id="camera_init";',
+            'output.child_frame_id="body";',
             "result.current_odometry_covariance.size()",
-            "odomAftMapped.pose.covariance[index]="
+            "output.pose.covariance[index]="
             "result.current_odometry_covariance[index];",
-            "pubOdomAftMapped.publish(odomAftMapped);",
-            '"camera_init","body"',
+            "copyOrientation(state,output.transform.rotation);",
         ),
     )
     quaternion_function = normalize_cpp(
@@ -501,8 +518,7 @@ def verify_node_output_contract(source: str) -> None:
         odometry_function,
         "D3-11 current covariance publication",
         (
-            "odomAftMapped.pose.covariance[index]=",
-            "pubOdomAftMapped.publish(odomAftMapped);",
+            "pubOdomAftMapped.publish(",
             "broadcaster.sendTransform(",
         ),
     )
@@ -532,8 +548,10 @@ def verify_node_output_contract(source: str) -> None:
         (
             "dense_pub_en?result.undistorted_world:"
             "result.downsampled_world;",
-            'message.header.frame_id="camera_init";',
-            "cloudFromView(result.undistorted_world);",
+            "fast_lio::ros1::makePointCloudMessage("
+            'lidar_end_time,"camera_init",view)',
+            "fast_lio::ros1::appendPointCloudView("
+            "result.undistorted_world,*pcl_wait_save);",
             "conststd::stringall_points_dir=runtime_paths.pcdFile("
             '"scans_"+std::to_string(pcd_index)+".pcd");',
             "if(pcd_writer.writeBinary("
@@ -547,9 +565,10 @@ def verify_node_output_contract(source: str) -> None:
         body_function,
         "body cloud publication",
         (
-            "cloudFromView(result.undistorted_imu_body);",
-            'message.header.frame_id="body";',
-            "pubLaserCloudFullBody.publish(message);",
+            "fast_lio::ros1::makePointCloudMessage("
+            'lidar_end_time,"body",'
+            "result.undistorted_imu_body)",
+            "pubLaserCloudFullBody.publish(",
         ),
     )
 
@@ -573,14 +592,16 @@ def verify_node_output_contract(source: str) -> None:
         ),
     )
 
-    copy_function = normalize_cpp(extract_function(source, "cloudFromView"))
+    require(
+        "cloudFromView" not in source,
+        "ROS node retains the removed full-cloud copy",
+    )
     require_fragments(
-        copy_function,
-        "synchronous point-view consumption",
+        normalized_adapter,
+        "direct synchronous point-view consumption",
         (
-            "cloud.points.assign(view.begin(),view.end());",
-            "cloud.header.seq=view.metadata.sequence;",
-            "cloud.sensor_orientation_=Eigen::Quaternionf(",
+            "pcl::toROSMsg(requireCloud(view),output);",
+            "target+=requireCloud(view);",
         ),
     )
 
@@ -621,6 +642,10 @@ def verify_phase3_output_order(source: str) -> None:
         "constdoublerelative_time_seconds=")
     require(success_start >= 0, "missing successful mapping output region")
     success_region = main_function[success_start:]
+    require(
+        "process_result.logical_stages[stage_index]" in success_region,
+        "ROS node does not consume the core logical-stage sequence",
+    )
     require_ordered_fragments(
         success_region,
         "D3-9 successful-frame logical output",
@@ -856,9 +881,21 @@ def verify_runtime_timing_contract(source: str, baseline: str) -> None:
         for call in extract_calls(baseline, r"\bfprintf\b")
         if call.startswith("fprintf(fp2,")
     ]
+    def format_literal(call: str) -> str:
+        """Extract the first C string passed after fp2."""
+        matched = re.match(
+            r'fprintf\(fp2,\s*("(?:\\.|[^"])*")',
+            call,
+            flags=re.DOTALL,
+        )
+        require(matched is not None, "cannot parse runtime CSV format")
+        return matched.group(1)
+
     require(
         len(current_csv_calls) == 2
-        and current_csv_calls == baseline_csv_calls,
+        and len(baseline_csv_calls) == 2
+        and [format_literal(call) for call in current_csv_calls]
+        == [format_literal(call) for call in baseline_csv_calls],
         "runtime timing CSV header or row format differs",
     )
 
@@ -872,9 +909,8 @@ def verify_runtime_timing_contract(source: str, baseline: str) -> None:
         "*measurement_result.measurement;",
         "constdoublecurrent_preprocessing_duration_seconds="
         "measurement_result.preprocessing_duration_seconds.value_or(0.0);",
-        "s_plot11[time_log_counter]="
-        "current_preprocessing_duration_seconds;",
-        "time_log_counter++;",
+        "timing_records.push_back({",
+        "current_preprocessing_duration_seconds});",
     )
     positions: List[int] = []
     for step in ordered_steps:
@@ -886,6 +922,26 @@ def verify_runtime_timing_contract(source: str, baseline: str) -> None:
     require(
         positions == sorted(positions),
         "runtime timing ready-group step order differs",
+    )
+    require(
+        "MAXN" not in source
+        and "time_log_counter" not in source
+        and not re.search(r"\bs_plot\d*\b", source)
+        and "timing_records.reserve(kLegacyTimingInitialCapacity);" in source
+        and "for (const TimingRecord& record : timing_records)" in source,
+        "runtime timing history still has a fixed write bound",
+    )
+    normalized = normalize_cpp(source)
+    require_fragments(
+        normalized,
+        "legacy timing field semantics",
+        (
+            "timings.matching_seconds/frame_num;",
+            "(timings.jacobian_construction_seconds+"
+            "timings.filter_solve_seconds)/frame_num;",
+            "timings.jacobian_construction_seconds/frame_num;",
+            "timings.map_incremental_seconds,0.0,",
+        ),
     )
 
 

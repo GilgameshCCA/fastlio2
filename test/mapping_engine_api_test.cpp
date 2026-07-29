@@ -1,5 +1,6 @@
 #include "mapping_engine.hpp"
 
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -8,6 +9,7 @@ namespace {
 
 using fast_lio::core::MappingConfig;
 using fast_lio::core::MappingEngine;
+using fast_lio::core::MappingOutputRequest;
 using fast_lio::core::MappingPointCloudView;
 using fast_lio::core::MappingProcessStatus;
 using fast_lio::core::MappingResult;
@@ -46,6 +48,15 @@ void verifyMappingEngineApiContract() {
   require(
       empty_view.begin() == nullptr && empty_view.end() == nullptr,
       "empty point view exposes an invalid range");
+  require(
+      empty_view.cloud == nullptr,
+      "default point view exposes a PCL cloud");
+
+  const MappingOutputRequest output_request;
+  require(
+      !output_request.undistorted_world &&
+          !output_request.undistorted_imu_body,
+      "default mapping output request performs full transforms");
 
   const MappingResult result;
   require(
@@ -54,17 +65,22 @@ void verifyMappingEngineApiContract() {
       !result.propagation.has_value(),
       "default mapping result is not a closed fault value");
 
-  MappingEngine engine(config);
-  const auto snapshot = engine.snapshot();
-  require(
-      !snapshot.map_initialized &&
-          snapshot.map_total_point_count == 0 &&
-          snapshot.map_valid_point_count == 0 &&
-          snapshot.state.orientation_quaternion ==
-              std::array<double, 4>{0.0, 0.0, 0.0, 1.0} &&
-          snapshot.state.extrinsic_orientation_quaternion ==
-              std::array<double, 4>{0.0, 0.0, 0.0, 1.0},
-      "new mapping engine exposes unexpected map state");
+  MappingConfig rounded_rotation = config;
+  rounded_rotation.lidar_to_imu_rotation = {
+      0.866025, -0.5, 0.0,
+      0.5, 0.866025, 0.0,
+      0.0, 0.0, 1.0};
+  {
+    MappingEngine engine(rounded_rotation);
+    const auto snapshot = engine.snapshot();
+    require(
+        !snapshot.map_initialized &&
+            snapshot.map_total_point_count == 0 &&
+            snapshot.map_valid_point_count == 0 &&
+            snapshot.state.orientation_quaternion ==
+                std::array<double, 4>{0.0, 0.0, 0.0, 1.0},
+        "new mapping engine exposes unexpected map state");
+  }
 
   MappingConfig invalid = config;
   invalid.scan_voxel_leaf_size = 0.0;
@@ -76,4 +92,40 @@ void verifyMappingEngineApiContract() {
     rejected = true;
   }
   require(rejected, "invalid mapping configuration was accepted");
+
+  const auto requireRejectedRotation =
+      [&config](
+          const std::array<double, 9>& rotation,
+          const std::string& label) {
+        MappingConfig candidate = config;
+        candidate.lidar_to_imu_rotation = rotation;
+        bool rotation_rejected = false;
+        try {
+          MappingEngine candidate_engine(candidate);
+          (void)candidate_engine;
+        } catch (const std::invalid_argument&) {
+          rotation_rejected = true;
+        }
+        require(
+            rotation_rejected,
+            label + " rotation was accepted");
+      };
+  requireRejectedRotation(
+      {
+          1.0, 0.0, 0.0,
+          0.0, 1.0, 0.0,
+          0.0, 0.0, -1.0},
+      "reflection");
+  requireRejectedRotation(
+      {
+          1.0, 0.01, 0.0,
+          0.0, 1.0, 0.0,
+          0.0, 0.0, 1.0},
+      "nonorthogonal");
+  requireRejectedRotation(
+      {
+          std::numeric_limits<double>::infinity(), 0.0, 0.0,
+          0.0, 1.0, 0.0,
+          0.0, 0.0, 1.0},
+      "nonfinite");
 }

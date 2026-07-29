@@ -24,7 +24,10 @@ namespace core {
  *
  * Example:
  *   MappingEngine engine(config);
- *   MappingResult result = engine.process(group, first_lidar_time_seconds);
+ *   MappingOutputRequest request;
+ *   request.undistorted_world = true;
+ *   MappingResult result =
+ *       engine.process(group, first_lidar_time_seconds, request);
  *   if (result.output_eligible) {
  *     consumeImmediately(result.undistorted_world);
  *   }
@@ -80,6 +83,21 @@ struct MappingConfig {
   double gyroscope_bias_covariance = 0.0001;
   // Existing scalar accelerometer-bias covariance.
   double accelerometer_bias_covariance = 0.0001;
+};
+
+/**
+ * Full-cloud products requested by the synchronous caller for this frame.
+ *
+ * Downsampled world points are always produced by the map transaction.
+ * Full undistorted world/body products are optional because ROS publication
+ * and PCD settings may not consume them. The request changes only result
+ * materialization, never filtering, matching, state, or map decisions.
+ */
+struct MappingOutputRequest {
+  // Generates the full undistorted cloud in the world frame.
+  bool undistorted_world = false;
+  // Generates the full undistorted cloud in the IMU body frame.
+  bool undistorted_imu_body = false;
 };
 
 // Mutually exclusive outcome of one synchronous process() call.
@@ -200,7 +218,11 @@ struct MappingCloudMetadata {
 struct MappingPointCloudView {
   // Point type already established at the frontend/processor boundary.
   using Point = MeasurementGroup::Point;
+  // PCL container type already established at the same boundary.
+  using PointCloud = MeasurementGroup::PointCloud;
 
+  // Immutable source cloud for synchronous ROS/PCL conversion, or null.
+  const PointCloud* cloud = nullptr;
   // First immutable point, or null for an empty view.
   const Point* data = nullptr;
   // Number of contiguous immutable points.
@@ -259,10 +281,10 @@ struct MappingStatistics {
 struct MappingTimingStatistics {
   // IMU, local-map update, and scan downsampling through the legacy t1 point.
   double imu_and_downsample_seconds = 0.0;
-  // Accumulated nearest-neighbor search time across measurement callbacks.
-  double neighbor_search_seconds = 0.0;
-  // Complete point-to-plane callback time across IEKF iterations.
-  double measurement_model_seconds = 0.0;
+  // Legacy match stage through effective-point compression.
+  double matching_seconds = 0.0;
+  // Legacy solve stage that constructs h/h_x after matching.
+  double jacobian_construction_seconds = 0.0;
   // IKFoM solve-only time reported through its existing output parameter.
   double filter_solve_seconds = 0.0;
   // Complete iterated measurement update wall time.
@@ -271,7 +293,7 @@ struct MappingTimingStatistics {
   double map_incremental_seconds = 0.0;
   // Local cube box-deletion wall time.
   double map_delete_seconds = 0.0;
-  // Complete MappingEngine::process wall time for one successful update.
+  // Legacy t5-t0 interval ending immediately after map insertion.
   double total_seconds = 0.0;
 };
 
@@ -332,9 +354,8 @@ struct MappingResult {
   MappingTimingStatistics timings;
 };
 
-/**
- * Small copied engine state for ownership, capacity, and long-run tests.
- */
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+// Small copied engine state used only by ownership/capacity tests.
 struct MappingEngineSnapshot {
   // Current complete filter value.
   MappingStateSnapshot state;
@@ -348,7 +369,11 @@ struct MappingEngineSnapshot {
   std::size_t neighbor_capacity = 0;
   std::size_t normal_capacity = 0;
   std::size_t effective_point_capacity = 0;
+  // Full-cloud transform counts used to prove output materialization gates.
+  std::size_t undistorted_world_transform_count = 0;
+  std::size_t undistorted_imu_body_transform_count = 0;
 };
+#endif
 
 class MappingEngineTestAccess;
 
@@ -376,10 +401,13 @@ class MappingEngine {
   // Processes one post-first group synchronously using ordinary time context.
   MappingResult process(
       const MeasurementGroup& measurement,
-      double first_lidar_time_seconds);
+      double first_lidar_time_seconds,
+      MappingOutputRequest output_request = {});
 
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
   // Copies current state, map counts, and reusable capacities for observation.
   MappingEngineSnapshot snapshot() const;
+#endif
 
  private:
   class Impl;

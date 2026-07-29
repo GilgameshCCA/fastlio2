@@ -514,6 +514,25 @@ if(FAST_LIO_BUILD_ROS1)
   )
   fast_lio_enable_sanitizers(fast_lio_ros1_frontend_pipeline)
 
+  add_library(fast_lio_ros1_mapping_result_adapter STATIC
+    src/ros1/mapping_result_adapter.cpp
+  )
+  add_dependencies(fast_lio_ros1_mapping_result_adapter
+    ${catkin_EXPORTED_TARGETS}
+  )
+  target_include_directories(fast_lio_ros1_mapping_result_adapter
+    PUBLIC
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+    SYSTEM PUBLIC
+      ${catkin_INCLUDE_DIRS}
+  )
+  target_link_libraries(fast_lio_ros1_mapping_result_adapter
+    PUBLIC
+      fast_lio_core_mapping
+      ${catkin_LIBRARIES}
+  )
+  fast_lio_enable_sanitizers(fast_lio_ros1_mapping_result_adapter)
+
   if(FAST_LIO_BUILD_TESTS)
     add_executable(runtime_paths_test
       test/runtime_paths_test.cpp
@@ -556,6 +575,7 @@ if(FAST_LIO_BUILD_ROS1)
       test/ros1_frontend_combination_test_support.cpp
       test/ros1_frontend_coordinator_test.cpp
       test/ros1_frontend_pipeline_test.cpp
+      test/mapping_result_adapter_test.cpp
     )
     add_dependencies(ros1_frontend_pipeline_test
       ${catkin_EXPORTED_TARGETS}
@@ -565,6 +585,7 @@ if(FAST_LIO_BUILD_ROS1)
       fast_lio_core_mapping
       fast_lio_ros1_frontend_pipeline
       fast_lio_ros1_imu_adapter
+      fast_lio_ros1_mapping_result_adapter
       fast_lio_ros1_mid360_adapter
     )
     fast_lio_enable_sanitizers(ros1_frontend_pipeline_test)
@@ -595,6 +616,7 @@ if(FAST_LIO_BUILD_ROS1)
     fast_lio_core_mapping
     fast_lio_ros1_frontend_pipeline
     fast_lio_ros1_imu_adapter
+    fast_lio_ros1_mapping_result_adapter
     fast_lio_ros1_mid360_adapter
     fast_lio_ros1_runtime_paths
     ${catkin_LIBRARIES}

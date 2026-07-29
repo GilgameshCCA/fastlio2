@@ -267,8 +267,13 @@ core::MappingResult CombinationFixture::processMapping(
   require(
       snapshot.first_lidar_time_seconds.has_value(),
       "mapping process has no first-LiDAR time");
+  core::MappingOutputRequest output_request;
+  output_request.undistorted_world = true;
+  output_request.undistorted_imu_body = true;
   return mapping_engine_.process(
-      measurement, *snapshot.first_lidar_time_seconds);
+      measurement,
+      *snapshot.first_lidar_time_seconds,
+      output_request);
 }
 
 // Coordinates one real or deliberately corrupted mapping-engine result.

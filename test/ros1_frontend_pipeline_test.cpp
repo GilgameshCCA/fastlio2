@@ -4,11 +4,15 @@
 #include <exception>
 #include <iostream>
 
+// Verifies concrete MappingResult-to-ROS output conversions.
+void verifyMappingResultAdapterContract();
+
 // Runs the focused and deterministic ROS/core production-seam contracts.
 int main() {
   try {
     runRos1FrontendCoordinatorTests();
     runRos1FrontendCombinationTests();
+    verifyMappingResultAdapterContract();
     std::cout << "ROS 1 frontend pipeline build contract passed\n";
     return 0;
   } catch (const std::exception& error) {

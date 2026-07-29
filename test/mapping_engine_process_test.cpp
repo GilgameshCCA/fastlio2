@@ -25,6 +25,7 @@ using fast_lio::core::MappingEngineSnapshot;
 using fast_lio::core::MappingEngineTestAccess;
 using fast_lio::core::MappingFaultReason;
 using fast_lio::core::MappingLogicalStage;
+using fast_lio::core::MappingOutputRequest;
 using fast_lio::core::MappingProcessStatus;
 using fast_lio::core::MappingResult;
 using fast_lio::core::MeasurementGroup;
@@ -322,7 +323,11 @@ bool snapshotsEqual(
       left.normal_capacity ==
           right.normal_capacity &&
       left.effective_point_capacity ==
-          right.effective_point_capacity;
+          right.effective_point_capacity &&
+      left.undistorted_world_transform_count ==
+          right.undistorted_world_transform_count &&
+      left.undistorted_imu_body_transform_count ==
+          right.undistorted_imu_body_transform_count;
 }
 
 // Reports whether every state/covariance scalar is finite.
@@ -472,8 +477,13 @@ void verifySuccessfulProcessSequence(
 
   MeasurementGroup update_map =
       mappingGroup(17, 10.20);
-  const MappingResult updated =
-      engine.process(update_map, first_lidar_time_seconds);
+  MappingOutputRequest all_full_outputs;
+  all_full_outputs.undistorted_world = true;
+  all_full_outputs.undistorted_imu_body = true;
+  const MappingResult updated = engine.process(
+      update_map,
+      first_lidar_time_seconds,
+      all_full_outputs);
   requireMappingFixture(
       updated.status == MappingProcessStatus::kUpdated &&
           updated.fault == MappingFaultReason::kNone &&
@@ -489,6 +499,12 @@ void verifySuccessfulProcessSequence(
           updated.undistorted_world.size == 9 &&
           updated.downsampled_world.size == 9 &&
           updated.undistorted_imu_body.size == 9 &&
+          updated.undistorted_world.cloud != nullptr &&
+          updated.undistorted_world.cloud->points.data() ==
+              updated.undistorted_world.data &&
+          updated.undistorted_imu_body.cloud != nullptr &&
+          updated.undistorted_imu_body.cloud->points.data() ==
+              updated.undistorted_imu_body.data &&
           updated.logical_stage_count == 5,
       "mapping engine complete update result changed");
 
@@ -534,7 +550,9 @@ void verifySuccessfulProcessSequence(
           snapshot.normal_capacity >=
               kMaximumMappingSourcePoints &&
           snapshot.effective_point_capacity >=
-              kMaximumMappingSourcePoints,
+              kMaximumMappingSourcePoints &&
+          snapshot.undistorted_world_transform_count == 1 &&
+          snapshot.undistorted_imu_body_transform_count == 1,
       "mapping engine fixed source scratch was not prewarmed");
   requireMappingFixture(
       updated.post_update_state->orientation_quaternion ==
@@ -555,7 +573,11 @@ void verifySuccessfulProcessSequence(
     requireMappingFixture(
         frame_result.status == MappingProcessStatus::kUpdated &&
             frame_result.output_eligible &&
-            frame_result.propagation.has_value(),
+            frame_result.propagation.has_value() &&
+            frame_result.undistorted_world.empty() &&
+            frame_result.undistorted_world.cloud == nullptr &&
+            frame_result.undistorted_imu_body.empty() &&
+            frame_result.undistorted_imu_body.cloud == nullptr,
         "mapping engine deterministic long-run frame failed");
     next_begin_time_seconds =
         frame_result.propagation->lidar_end_time_seconds;
@@ -570,7 +592,11 @@ void verifySuccessfulProcessSequence(
             frame_snapshot.normal_capacity ==
                 warmed.normal_capacity &&
             frame_snapshot.effective_point_capacity ==
-                warmed.effective_point_capacity,
+                warmed.effective_point_capacity &&
+            frame_snapshot.undistorted_world_transform_count ==
+                warmed.undistorted_world_transform_count &&
+            frame_snapshot.undistorted_imu_body_transform_count ==
+                warmed.undistorted_imu_body_transform_count,
         "mapping engine state or capacity changed outside bounds");
     maximum_map_total = std::max(
         maximum_map_total,
@@ -586,9 +612,8 @@ void verifySuccessfulProcessSequence(
           std::to_string(maximum_map_valid) +
           ", total=" + std::to_string(maximum_map_total));
 
-  const MappingEngineSnapshot before_late_fault =
-      engine.snapshot();
-  MappingEngineTestAccess::failNextMapCommit(engine);
+  MappingEngineTestAccess::
+      failNextMapCommitAfterDownsampledAdd(engine);
   MeasurementGroup late_fault_group =
       mappingGroup(17, next_begin_time_seconds);
   const MappingResult late_fault =
@@ -611,10 +636,34 @@ void verifySuccessfulProcessSequence(
           late_fault.downsampled_world.empty() &&
           late_fault.undistorted_imu_body.empty(),
       "mapping engine D3-5 late fault exposed success output");
+  next_begin_time_seconds =
+      late_fault.propagation->lidar_end_time_seconds;
+  // The test-only owner is reused only to reach the second injection seam;
+  // production coordination remains terminal after the first fault.
+  MappingEngineTestAccess::failNextMapCommitAfterDirectAdd(
+      engine);
+  MeasurementGroup direct_fault_group =
+      mappingGroup(17, next_begin_time_seconds);
+  const MappingResult direct_fault =
+      engine.process(
+          direct_fault_group,
+          first_lidar_time_seconds);
   requireMappingFixture(
-      engine.snapshot().map_total_point_count ==
-          before_late_fault.map_total_point_count,
-      "synthetic late fault crossed the map-commit boundary");
+      direct_fault.status == MappingProcessStatus::kFault &&
+          direct_fault.fault ==
+              MappingFaultReason::kMapCommit &&
+          direct_fault.propagation.has_value() &&
+          direct_fault.statistics.measurement_callback_count > 0 &&
+          !direct_fault.output_eligible &&
+          !direct_fault.pre_update_state.has_value() &&
+          !direct_fault.post_update_state.has_value() &&
+          direct_fault.logical_stage_count == 0 &&
+          direct_fault.undistorted_lidar.empty() &&
+          direct_fault.downsampled_lidar.empty() &&
+          direct_fault.undistorted_world.empty() &&
+          direct_fault.downsampled_world.empty() &&
+          direct_fault.undistorted_imu_body.empty(),
+      "second Add_Points fault exposed success output");
 }
 
 }  // namespace

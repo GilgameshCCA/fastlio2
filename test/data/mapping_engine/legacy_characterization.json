@@ -17,11 +17,15 @@
     },
     {
       "path": "include/ikd-Tree/ikd_Tree.cpp",
-      "sha256": "ec3cbbbb6386eb6c68f9aa081c48b5d62209ada44fe167a002d4e3b112a1ea9f"
+      "source_kind": "vendored",
+      "source_revision": "3f5917ed7ca2e1f0b61485825e1b998b4fb3f720 with whitespace-only normalization",
+      "sha256": "9d8a5f0883fe39b35f7e26a58491312dc3ba248d50610429202c6c0f7f06a7d3"
     },
     {
       "path": "include/ikd-Tree/ikd_Tree.h",
-      "sha256": "bb87cab944c6c59e0be61cb0b3a2cd0e334d93dc1bf768875058857278135a4b"
+      "source_kind": "vendored",
+      "source_revision": "3f5917ed7ca2e1f0b61485825e1b998b4fb3f720 with whitespace-only normalization",
+      "sha256": "fb079d1facefd5b74ef587da503cad23b8515a176fa8be6587da34b80e4ada63"
     },
     {
       "path": "include/IKFoM_toolkit/esekfom/esekfom.hpp",

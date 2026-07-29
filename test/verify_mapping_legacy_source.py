@@ -32,20 +32,17 @@ def require_ordered_fragments(text: str, fragments: list[str], label: str) -> No
         cursor = position + len(fragment)
 
 
-def read_baseline_file(path: str, baseline: str) -> bytes:
-    """Read one guarded file from the frozen superproject/submodule commit."""
+def read_guarded_file(
+    path: str,
+    baseline: str,
+    source_kind: str = "baseline",
+) -> bytes:
+    """Read one guarded file from its explicitly declared source."""
 
-    if path.startswith("include/ikd-Tree/"):
-        submodule_commit = subprocess.check_output(
-            ["git", "rev-parse", f"{baseline}:include/ikd-Tree"],
-            cwd=REPOSITORY_ROOT,
-            text=True,
-        ).strip()
-        relative = path.removeprefix("include/ikd-Tree/")
-        return subprocess.check_output(
-            ["git", "show", f"{submodule_commit}:{relative}"],
-            cwd=REPOSITORY_ROOT / "include/ikd-Tree",
-        )
+    if source_kind == "vendored":
+        return (REPOSITORY_ROOT / path).read_bytes()
+    if source_kind != "baseline":
+        raise ValueError(f"{path}: unsupported source kind {source_kind}")
     return subprocess.check_output(
         ["git", "show", f"{baseline}:{path}"],
         cwd=REPOSITORY_ROOT,
@@ -104,7 +101,11 @@ def main() -> int:
 
     source_cache: dict[str, str] = {}
     for guarded in manifest["guarded_files"]:
-        source_bytes = read_baseline_file(guarded["path"], baseline)
+        source_bytes = read_guarded_file(
+            guarded["path"],
+            baseline,
+            guarded.get("source_kind", "baseline"),
+        )
         actual = hashlib.sha256(source_bytes).hexdigest()
         if actual != guarded["sha256"]:
             raise ValueError(
@@ -115,7 +116,7 @@ def main() -> int:
     for guard in manifest["source_guards"]:
         text = source_cache.get(guard["path"])
         if text is None:
-            text = read_baseline_file(
+            text = read_guarded_file(
                 guard["path"], baseline
             ).decode("utf-8")
             source_cache[guard["path"]] = text

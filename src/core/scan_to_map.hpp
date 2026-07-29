@@ -48,10 +48,11 @@ struct ScanToMapStatistics {
   std::size_t effective_point_count = 0;
   std::size_t callback_count = 0;
   std::size_t no_effective_point_diagnostic_count = 0;
-  double neighbor_search_duration_seconds = 0.0;
-  double measurement_model_duration_seconds = 0.0;
+  double matching_duration_seconds = 0.0;
+  double jacobian_construction_duration_seconds = 0.0;
 };
 
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
 // One copied per-point value used only by deterministic fixture tests.
 struct ScanToMapPointSnapshot {
   mapping::Point world_point;
@@ -64,6 +65,7 @@ struct ScanToMapPointSnapshot {
   float plane_residual = 0.0F;
   float residual_weight = 0.0F;
 };
+#endif
 
 // Converts one LiDAR-frame point to world while preserving legacy fields.
 mapping::Point transformLidarPointToWorld(
@@ -121,6 +123,7 @@ class ScanToMap {
   // Copies current container capacities.
   ScanToMapCapacities capacities() const noexcept;
 
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
   // Copies per-point query and selection values for fixture verification.
   std::vector<ScanToMapPointSnapshot> pointSnapshots() const;
 
@@ -129,6 +132,7 @@ class ScanToMap {
 
   // Copies effective normals up to the current logical count.
   mapping::PointVector effectiveNormals() const;
+#endif
 
  private:
   // Resizes logical frame storage without reducing prewarmed capacity.
@@ -153,8 +157,8 @@ class ScanToMap {
   std::size_t effective_point_count_ = 0;
   std::size_t callback_count_ = 0;
   std::size_t no_effective_point_diagnostic_count_ = 0;
-  double neighbor_search_duration_seconds_ = 0.0;
-  double measurement_model_duration_seconds_ = 0.0;
+  double matching_duration_seconds_ = 0.0;
+  double jacobian_construction_duration_seconds_ = 0.0;
 };
 
 }  // namespace core

@@ -10,17 +10,22 @@ namespace core {
 /**
  * Narrow build-tree seam for deterministic late map-commit fault testing.
  *
- * The access class can arm one exception immediately before the next map
- * insertion and can copy supplied standalone filter values through production
- * result conversions. It does not expose mutable filter/map/scratch values and
- * exists only when the mapping library is compiled with
+ * The access class can arm one exception after either real map-insertion
+ * bucket and can copy supplied standalone filter values through production
+ * result conversions. It does not expose mutable filter/map/scratch values
+ * and exists only when the mapping library is compiled with
  * FAST_LIO_MAPPING_ENGINE_TESTING. Production code must not include this
  * header or use it as a recovery/control API.
  */
 class MappingEngineTestAccess {
  public:
-  // Arms exactly one synthetic failure at the next map-commit boundary.
-  static void failNextMapCommit(MappingEngine& engine);
+  // Fails once after the downsampled insertion bucket mutates the tree.
+  static void failNextMapCommitAfterDownsampledAdd(
+      MappingEngine& engine);
+
+  // Fails once after the direct insertion bucket mutates the tree.
+  static void failNextMapCommitAfterDirectAdd(
+      MappingEngine& engine);
 
   // Copies one supplied IKFoM state through the production result conversion.
   static MappingStateSnapshot snapshotState(const state_ikfom& state);

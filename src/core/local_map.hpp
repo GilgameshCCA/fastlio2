@@ -81,6 +81,8 @@ struct LocalMapInsertion {
   std::size_t downsampled_candidate_count = 0;
   // Points inserted without ikd-Tree voxel downsampling.
   std::size_t direct_candidate_count = 0;
+  // Wall-clock time spent only in the two legacy Add_Points calls.
+  double insertion_duration_seconds = 0.0;
 
   // Returns the legacy reported insertion count.
   std::size_t insertedPointCount() const noexcept {
@@ -96,9 +98,11 @@ struct LocalMapStatistics {
   bool box_initialized = false;
   // Current moving cube, meaningful only when box_initialized is true.
   LocalMapBox local_box;
-  // Current total and valid ikd-Tree node counts.
+  // Current total and last available valid ikd-Tree node counts.
   std::size_t total_point_count = 0;
   std::size_t valid_point_count = 0;
+  // True when valid_point_count came from this call instead of its snapshot.
+  bool valid_point_count_is_fresh = false;
   // Reusable component-owned scratch capacities.
   std::size_t deletion_box_capacity = 0;
   std::size_t removed_point_capacity = 0;

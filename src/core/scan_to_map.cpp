@@ -146,8 +146,8 @@ void ScanToMap::resetFrameStorage(std::size_t point_count) {
   effective_point_count_ = 0;
   callback_count_ = 0;
   no_effective_point_diagnostic_count_ = 0;
-  neighbor_search_duration_seconds_ = 0.0;
-  measurement_model_duration_seconds_ = 0.0;
+  matching_duration_seconds_ = 0.0;
+  jacobian_construction_duration_seconds_ = 0.0;
   resetTransformedCloudMetadata(downsampled_world_);
 }
 
@@ -159,11 +159,10 @@ void ScanToMap::evaluate(
   ++callback_count_;
   const std::size_t point_count =
       downsampled_body_.size();
-  double callback_search_duration_seconds = 0.0;
 
 #ifdef MP_EN
   omp_set_num_threads(MP_PROC_NUM);
-#pragma omp parallel for reduction(+:callback_search_duration_seconds)
+#pragma omp parallel for
 #endif
   for (int point_index = 0;
        point_index < static_cast<int>(point_count);
@@ -177,11 +176,8 @@ void ScanToMap::evaluate(
     world = transformLidarPointToWorld(body, state);
 
     if (data.converge) {
-      const double search_started = omp_get_wtime();
       LocalMapNeighbors nearest =
           local_map_.nearest(world);
-      callback_search_duration_seconds +=
-          omp_get_wtime() - search_started;
       neighbors_[index] = std::move(nearest.points);
       squared_distances_[index] =
           std::move(nearest.squared_distances);
@@ -242,9 +238,6 @@ void ScanToMap::evaluate(
     absolute_residuals_[index] =
         std::fabs(residual);
   }
-  neighbor_search_duration_seconds_ +=
-      callback_search_duration_seconds;
-
   effective_point_count_ = 0;
   double total_residual = 0.0;
   for (std::size_t index = 0; index < point_count; ++index) {
@@ -261,11 +254,12 @@ void ScanToMap::evaluate(
   if (effective_point_count_ == 0) {
     data.valid = false;
     ++no_effective_point_diagnostic_count_;
-    measurement_model_duration_seconds_ +=
-        omp_get_wtime() - callback_started;
     return;
   }
 
+  matching_duration_seconds_ +=
+      omp_get_wtime() - callback_started;
+  const double jacobian_started = omp_get_wtime();
   data.h_x = Eigen::MatrixXd::Zero(
       static_cast<Eigen::Index>(effective_point_count_),
       12);
@@ -314,8 +308,8 @@ void ScanToMap::evaluate(
     data.h(row) = -normal_point.intensity;
   }
   (void)total_residual;
-  measurement_model_duration_seconds_ +=
-      omp_get_wtime() - callback_started;
+  jacobian_construction_duration_seconds_ +=
+      omp_get_wtime() - jacobian_started;
 }
 
 // Updates every world point from the post-IEKF state in legacy index order.
@@ -361,8 +355,8 @@ ScanToMapStatistics ScanToMap::statistics() const noexcept {
       effective_point_count_,
       callback_count_,
       no_effective_point_diagnostic_count_,
-      neighbor_search_duration_seconds_,
-      measurement_model_duration_seconds_};
+      matching_duration_seconds_,
+      jacobian_construction_duration_seconds_};
 }
 
 // Copies every relevant vector capacity for long-run assertions.
@@ -375,6 +369,7 @@ ScanToMapCapacities ScanToMap::capacities() const noexcept {
       effective_body_.capacity()};
 }
 
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
 // Copies per-index details and never exposes mutable neighbor storage.
 std::vector<ScanToMapPointSnapshot>
 ScanToMap::pointSnapshots() const {
@@ -414,6 +409,7 @@ mapping::PointVector ScanToMap::effectiveNormals() const {
           static_cast<std::ptrdiff_t>(
               effective_point_count_)};
 }
+#endif
 
 }  // namespace core
 }  // namespace fast_lio

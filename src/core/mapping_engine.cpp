@@ -6,6 +6,7 @@
 #include "scan_to_map.hpp"
 
 #ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+#include "local_map_test_access.hpp"
 #include "mapping_engine_test_access.hpp"
 #endif
 
@@ -22,6 +23,9 @@
 namespace fast_lio {
 namespace core {
 namespace {
+
+// Accepts ordinary decimal calibration rounding without accepting distortion.
+constexpr double kRotationValidationTolerance = 1e-5;
 
 // Reports whether one fixed array contains only finite values.
 template <std::size_t Size>
@@ -41,9 +45,12 @@ bool rotationIsValid(const std::array<double, 9>& values) {
       values[0], values[1], values[2],
       values[3], values[4], values[5],
       values[6], values[7], values[8];
-  return std::fabs(rotation.determinant() - 1.0) <= 1e-9 &&
+  return std::fabs(rotation.determinant() - 1.0) <=
+          kRotationValidationTolerance &&
       (rotation.transpose() * rotation)
-          .isApprox(Eigen::Matrix3d::Identity(), 1e-9);
+          .isApprox(
+              Eigen::Matrix3d::Identity(),
+              kRotationValidationTolerance);
 }
 
 // Rejects invalid construction values before any algorithm owner is created.
@@ -162,6 +169,7 @@ MappingCloudMetadata cloudMetadata(const ImuPointCloud& cloud) {
 // Forms one immutable contiguous view over engine-owned PCL storage.
 MappingPointCloudView cloudView(const ImuPointCloud& cloud) {
   MappingPointCloudView result;
+  result.cloud = &cloud;
   result.data = cloud.empty() ? nullptr : cloud.points.data();
   result.size = cloud.size();
   result.metadata = cloudMetadata(cloud);
@@ -350,7 +358,8 @@ class MappingEngine::Impl {
   ImuPointCloud undistorted_world;
   ImuPointCloud undistorted_imu_body;
 #ifdef FAST_LIO_MAPPING_ENGINE_TESTING
-  bool fail_next_map_commit = false;
+  std::size_t undistorted_world_transform_count = 0;
+  std::size_t undistorted_imu_body_transform_count = 0;
 #endif
 };
 
@@ -364,7 +373,8 @@ MappingEngine::~MappingEngine() = default;
 // Processes exactly one group through the owned initialization/mapping state.
 MappingResult MappingEngine::process(
     const MeasurementGroup& measurement,
-    double first_lidar_time_seconds) {
+    double first_lidar_time_seconds,
+    MappingOutputRequest output_request) {
   const double processing_started = omp_get_wtime();
   const MappingFaultReason preflight =
       preflightFault(measurement, first_lidar_time_seconds);
@@ -472,30 +482,11 @@ MappingResult MappingEngine::process(
       odometryCovariance(impl_->filter);
 
   const state_ikfom updated_state = impl_->filter.get_x();
-  transformCloud(
-      impl_->undistorted,
-      updated_state,
-      transformLidarPointToWorld,
-      impl_->undistorted_world);
-  transformCloud(
-      impl_->undistorted,
-      updated_state,
-      transformLidarPointToImu,
-      impl_->undistorted_imu_body);
-
   const bool ekf_initialized =
       measurement.lidar_begin_time_seconds -
           first_lidar_time_seconds >=
       mapping::kInitializationDurationSeconds;
   try {
-    const double map_commit_started = omp_get_wtime();
-#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
-    if (impl_->fail_next_map_commit) {
-      impl_->fail_next_map_commit = false;
-      throw std::runtime_error(
-          "synthetic mapping commit failure");
-    }
-#endif
     const LocalMapInsertion inserted =
         impl_->scan_to_map.commitToMap(
             updated_state,
@@ -503,7 +494,7 @@ MappingResult MappingEngine::process(
     statistics.inserted_point_count =
         inserted.insertedPointCount();
     result.timings.map_incremental_seconds =
-        omp_get_wtime() - map_commit_started;
+        inserted.insertion_duration_seconds;
   } catch (const std::exception&) {
     MappingResult fault =
         faultResult(MappingFaultReason::kMapCommit);
@@ -515,6 +506,32 @@ MappingResult MappingEngine::process(
     fault.statistics.no_effective_point_diagnostic_count =
         matcher.no_effective_point_diagnostic_count;
     return fault;
+  }
+  const double map_commit_finished = omp_get_wtime();
+
+  if (output_request.undistorted_world) {
+    transformCloud(
+        impl_->undistorted,
+        updated_state,
+        transformLidarPointToWorld,
+        impl_->undistorted_world);
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+    ++impl_->undistorted_world_transform_count;
+#endif
+    result.undistorted_world =
+        cloudView(impl_->undistorted_world);
+  }
+  if (output_request.undistorted_imu_body) {
+    transformCloud(
+        impl_->undistorted,
+        updated_state,
+        transformLidarPointToImu,
+        impl_->undistorted_imu_body);
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+    ++impl_->undistorted_imu_body_transform_count;
+#endif
+    result.undistorted_imu_body =
+        cloudView(impl_->undistorted_imu_body);
   }
 
   const ScanToMapStatistics matcher =
@@ -530,12 +547,8 @@ MappingResult MappingEngine::process(
   result.undistorted_lidar = cloudView(impl_->undistorted);
   result.downsampled_lidar =
       cloudView(impl_->scan_to_map.downsampledBody());
-  result.undistorted_world =
-      cloudView(impl_->undistorted_world);
   result.downsampled_world =
       cloudView(impl_->scan_to_map.downsampledWorld());
-  result.undistorted_imu_body =
-      cloudView(impl_->undistorted_imu_body);
   result.logical_stages = {
       MappingLogicalStage::kPreUpdateLog,
       MappingLogicalStage::kMeasurementDiagnostics,
@@ -547,10 +560,10 @@ MappingResult MappingEngine::process(
   result.statistics = statistics;
   result.timings.imu_and_downsample_seconds =
       downsample_finished - processing_started;
-  result.timings.neighbor_search_seconds =
-      matcher.neighbor_search_duration_seconds;
-  result.timings.measurement_model_seconds =
-      matcher.measurement_model_duration_seconds;
+  result.timings.matching_seconds =
+      matcher.matching_duration_seconds;
+  result.timings.jacobian_construction_seconds =
+      matcher.jacobian_construction_duration_seconds;
   result.timings.filter_solve_seconds =
       solve_time_seconds;
   result.timings.measurement_update_seconds =
@@ -558,15 +571,23 @@ MappingResult MappingEngine::process(
   result.timings.map_delete_seconds =
       map_update.deletion_duration_seconds;
   result.timings.total_seconds =
-      omp_get_wtime() - processing_started;
+      map_commit_finished - processing_started;
   return result;
 }
 
 #ifdef FAST_LIO_MAPPING_ENGINE_TESTING
-// Arms one test-only exception at the late map-commit boundary.
-void MappingEngineTestAccess::failNextMapCommit(
+// Arms one exception after the downsampled map bucket has been submitted.
+void MappingEngineTestAccess::failNextMapCommitAfterDownsampledAdd(
     MappingEngine& engine) {
-  engine.impl_->fail_next_map_commit = true;
+  LocalMapTestAccess::failNextInsertAfterDownsampledAdd(
+      engine.impl_->local_map);
+}
+
+// Arms one exception after the direct map bucket has been submitted.
+void MappingEngineTestAccess::failNextMapCommitAfterDirectAdd(
+    MappingEngine& engine) {
+  LocalMapTestAccess::failNextInsertAfterDirectAdd(
+      engine.impl_->local_map);
 }
 
 // Reuses the production state copier for exact output-field fixtures.
@@ -584,7 +605,6 @@ MappingEngineTestAccess::snapshotOdometryCovariance(
     const ImuFilter& filter) {
   return odometryCovariance(filter);
 }
-#endif
 
 // Copies current state, local-map counts, and prewarmed matcher capacities.
 MappingEngineSnapshot MappingEngine::snapshot() const {
@@ -604,8 +624,13 @@ MappingEngineSnapshot MappingEngine::snapshot() const {
       capacities.normal_capacity;
   result.effective_point_capacity =
       capacities.effective_point_capacity;
+  result.undistorted_world_transform_count =
+      impl_->undistorted_world_transform_count;
+  result.undistorted_imu_body_transform_count =
+      impl_->undistorted_imu_body_transform_count;
   return result;
 }
+#endif
 
 }  // namespace core
 }  // namespace fast_lio

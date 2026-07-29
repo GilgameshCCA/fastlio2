@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
-#include <thread>
 #include <utility>
 
 namespace fast_lio {
@@ -41,17 +40,6 @@ bool configIsValid(
       detection_range > 0.0;
 }
 
-// Waits out ikd-Tree's documented -1 rebuild sentinel before unsigned copy.
-std::size_t stableValidPointCount(
-    KD_TREE<mapping::Point>& tree) {
-  int valid_point_count = tree.validnum();
-  while (valid_point_count < 0) {
-    std::this_thread::yield();
-    valid_point_count = tree.validnum();
-  }
-  return static_cast<std::size_t>(valid_point_count);
-}
-
 }  // namespace
 
 // Hidden owner of the vendored tree and all reusable local-map scratch.
@@ -75,6 +63,7 @@ class LocalMap::Impl {
     tree.set_downsample_param(
         static_cast<float>(map_voxel_leaf_size));
     tree.Build(points);
+    last_valid_point_count = points.size();
   }
 
 #ifdef FAST_LIO_MAPPING_ENGINE_TESTING
@@ -102,6 +91,12 @@ class LocalMap::Impl {
   mapping::PointVector removed_points;
   mapping::PointVector downsampled_insert_points;
   mapping::PointVector direct_insert_points;
+  std::size_t last_valid_point_count = 0;
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+  bool make_next_valid_count_unavailable = false;
+  LocalMapInsertFaultPoint insert_fault_point =
+      LocalMapInsertFaultPoint::kNone;
+#endif
 };
 
 // Validates configuration before constructing the thread-owning implementation.
@@ -335,12 +330,31 @@ LocalMapInsertion LocalMap::insert(
       impl_->downsampled_insert_points.size();
   result.direct_candidate_count =
       impl_->direct_insert_points.size();
+  const double insertion_started = omp_get_wtime();
   impl_->tree.Add_Points(
       impl_->downsampled_insert_points,
       true);
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+  if (impl_->insert_fault_point ==
+      LocalMapInsertFaultPoint::kAfterDownsampledAdd) {
+    impl_->insert_fault_point = LocalMapInsertFaultPoint::kNone;
+    throw std::runtime_error(
+        "synthetic failure after downsampled map insertion");
+  }
+#endif
   impl_->tree.Add_Points(
       impl_->direct_insert_points,
       false);
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+  if (impl_->insert_fault_point ==
+      LocalMapInsertFaultPoint::kAfterDirectAdd) {
+    impl_->insert_fault_point = LocalMapInsertFaultPoint::kNone;
+    throw std::runtime_error(
+        "synthetic failure after direct map insertion");
+  }
+#endif
+  result.insertion_duration_seconds =
+      omp_get_wtime() - insertion_started;
   impl_->downsampled_insert_points.clear();
   impl_->direct_insert_points.clear();
   return result;
@@ -354,8 +368,19 @@ LocalMapStatistics LocalMap::statistics() {
   result.local_box = impl_->local_box;
   result.total_point_count =
       static_cast<std::size_t>(impl_->tree.size());
-  result.valid_point_count =
-      stableValidPointCount(impl_->tree);
+  int sampled_valid_point_count = impl_->tree.validnum();
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+  if (impl_->make_next_valid_count_unavailable) {
+    impl_->make_next_valid_count_unavailable = false;
+    sampled_valid_point_count = -1;
+  }
+#endif
+  if (sampled_valid_point_count >= 0) {
+    impl_->last_valid_point_count =
+        static_cast<std::size_t>(sampled_valid_point_count);
+    result.valid_point_count_is_fresh = true;
+  }
+  result.valid_point_count = impl_->last_valid_point_count;
   result.deletion_box_capacity =
       impl_->deletion_boxes.capacity();
   result.removed_point_capacity =
@@ -381,6 +406,26 @@ void LocalMapTestAccess::rebuildUnchecked(
 mapping::PointVector LocalMapTestAccess::copyValidPoints(
     LocalMap& map) {
   return map.impl_->copyValidPoints();
+}
+
+// Makes one statistics call exercise ikd-Tree's unavailable sentinel.
+void LocalMapTestAccess::makeNextValidPointCountUnavailable(
+    LocalMap& map) {
+  map.impl_->make_next_valid_count_unavailable = true;
+}
+
+// Arms one exception after the first real Add_Points call.
+void LocalMapTestAccess::failNextInsertAfterDownsampledAdd(
+    LocalMap& map) {
+  map.impl_->insert_fault_point =
+      LocalMapInsertFaultPoint::kAfterDownsampledAdd;
+}
+
+// Arms one exception after the second real Add_Points call.
+void LocalMapTestAccess::failNextInsertAfterDirectAdd(
+    LocalMap& map) {
+  map.impl_->insert_fault_point =
+      LocalMapInsertFaultPoint::kAfterDirectAdd;
 }
 #endif
 

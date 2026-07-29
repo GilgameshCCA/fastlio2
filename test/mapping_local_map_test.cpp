@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -267,6 +268,15 @@ void verifyTreeBoundary(const MappingFixture& fixture) {
       "first-map construction status differs");
   requireTreeCounts(map, fixture, "tree_build_counts");
   requireTree(map, fixture, "tree_build");
+  const LocalMapStatistics stable_statistics = map.statistics();
+  LocalMapTestAccess::makeNextValidPointCountUnavailable(map);
+  const LocalMapStatistics unavailable_statistics = map.statistics();
+  requireMappingFixture(
+      stable_statistics.valid_point_count_is_fresh &&
+          !unavailable_statistics.valid_point_count_is_fresh &&
+          unavailable_statistics.valid_point_count ==
+              stable_statistics.valid_point_count,
+      "unavailable valid count did not return the nonblocking snapshot");
 
   const LocalMapNeighbors nearest =
       map.nearest(fixture.point("tree_sequence", "query"));
@@ -295,6 +305,68 @@ void verifyTreeBoundary(const MappingFixture& fixture) {
   LocalMapTestAccess::rebuildUnchecked(map, build_points);
   LocalMapTestAccess::rebuildUnchecked(map, build_points);
   requireTree(map, fixture, "tree_build");
+}
+
+// Proves both test faults occur only after their real Add_Points mutation.
+void verifyInsertionFaultLocations(const MappingFixture& fixture) {
+  const PointVector build_points =
+      fixture.points("tree_sequence", "build_points");
+
+  {
+    LocalMap downsampled_map(0.5, 1000.0, 100.0);
+    LocalMapTestAccess::rebuildUnchecked(
+        downsampled_map, build_points);
+    Point downsampled_point;
+    downsampled_point.x = 60.0F;
+    downsampled_point.y = 61.0F;
+    downsampled_point.z = 62.0F;
+    LocalMapTestAccess::failNextInsertAfterDownsampledAdd(
+        downsampled_map);
+    bool downsampled_fault = false;
+    try {
+      (void)downsampled_map.insert(
+          {downsampled_point},
+          {PointVector{}},
+          false);
+    } catch (const std::runtime_error&) {
+      downsampled_fault = true;
+    }
+    requireMappingFixture(
+        downsampled_fault &&
+            LocalMapTestAccess::copyValidPoints(
+                downsampled_map).size() >
+                build_points.size(),
+        "downsampled insertion fault did not follow a real mutation");
+  }
+
+  {
+    LocalMap direct_map(0.5, 1000.0, 100.0);
+    LocalMapTestAccess::rebuildUnchecked(
+        direct_map, build_points);
+    Point direct_point;
+    direct_point.x = 70.0F;
+    direct_point.y = 71.0F;
+    direct_point.z = 72.0F;
+    Point distant_neighbor;
+    distant_neighbor.x = -70.0F;
+    distant_neighbor.y = -71.0F;
+    distant_neighbor.z = -72.0F;
+    LocalMapTestAccess::failNextInsertAfterDirectAdd(direct_map);
+    bool direct_fault = false;
+    try {
+      (void)direct_map.insert(
+          {direct_point},
+          {PointVector{distant_neighbor}},
+          true);
+    } catch (const std::runtime_error&) {
+      direct_fault = true;
+    }
+    requireMappingFixture(
+        direct_fault &&
+            LocalMapTestAccess::copyValidPoints(direct_map).size() >
+                build_points.size(),
+        "direct insertion fault did not follow a real mutation");
+  }
 }
 
 // Replays one frozen incremental insertion case.
@@ -339,6 +411,7 @@ void verifyInsertionCase(
 void verifyLocalMapContract() {
   const MappingFixture fixture;
   verifyTreeBoundary(fixture);
+  verifyInsertionFaultLocations(fixture);
   replayLocalCase(
       fixture,
       "local_initialize",
