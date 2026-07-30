@@ -1,0 +1,166 @@
+{
+  "schema_version": 1,
+  "phase4_start_head": "96bab758e09490d2baad465a5f365fd1e7bddd0f",
+  "planning_checkpoint": "58f75502f3d4b122721b3072d3a6ddb10763fd2c",
+  "fixture_format": {
+    "encoding": "UTF-8",
+    "line_endings": "LF",
+    "locale": "C",
+    "sha256_excludes": [
+      "SHA256SUMS"
+    ],
+    "wall_clock_fields_are_expected": false
+  },
+  "upstream_fixtures": [
+    {
+      "directory": "test/data/mid360_preprocessor",
+      "sha256sums_sha256": "36ae80df1b043b74b11488e904e23aa5187373f204d2de4324e2157c611af632"
+    },
+    {
+      "directory": "test/data/sensor_frontend",
+      "sha256sums_sha256": "452c1354b98f710ead5efa6f3e9a8b12618ffefc41b52aa619137382a884eebf"
+    },
+    {
+      "directory": "test/data/mapping_engine",
+      "sha256sums_sha256": "8485d2d406c19e83a940fdee1c0074913634c8ca7c636fe7275ac5d688f5a94a"
+    }
+  ],
+  "synchronous_replays": [
+    {
+      "binary": "mid360_preprocessor_test",
+      "working_directory": "test/data/mid360_preprocessor",
+      "success_marker": "[PASS] representative 100000-point throughput"
+    },
+    {
+      "binary": "sensor_frontend_test",
+      "working_directory": "test/data/sensor_frontend",
+      "success_marker": "sensor frontend task-3.4 contract passed"
+    },
+    {
+      "binary": "imu_processor_test",
+      "working_directory": "test/data/sensor_frontend",
+      "success_marker": "IMU processor task-4.4 contract passed"
+    },
+    {
+      "binary": "mapping_engine_test",
+      "working_directory": "test/data/mapping_engine",
+      "success_marker": "mapping engine core contract passed"
+    }
+  ],
+  "expected_files": {
+    "synchronous_value_map": "sync_reference_expected.tsv",
+    "session_and_event_sequences": "session_event_expected.tsv"
+  },
+  "event_types": [
+    "SessionStarted",
+    "SessionInterrupted",
+    "ImuInitializationCompleted",
+    "TerminalFault"
+  ],
+  "normal_cases": [
+    "normal_single_session",
+    "lidar_pause_imu_continuous"
+  ],
+  "pre_anchor_no_increment_reasons": [
+    "lidar_rollback",
+    "imu_rollback",
+    "imu_gap",
+    "lidar_capacity",
+    "imu_capacity",
+    "lidar_eviction",
+    "self_sync_established",
+    "input_rejected",
+    "external_input_loss"
+  ],
+  "post_anchor_session_reasons": [
+    "lidar_rollback",
+    "imu_rollback",
+    "imu_gap",
+    "lidar_capacity",
+    "imu_capacity",
+    "lidar_eviction",
+    "self_sync_established",
+    "input_rejected",
+    "external_input_loss"
+  ],
+  "terminal_fault_reasons": [
+    "invalid_input",
+    "imu_processing",
+    "propagation_proof",
+    "source_point_capacity",
+    "map_commit",
+    "internal_invariant"
+  ],
+  "callback_failure_cases": {
+    "result_callback_exception": {
+      "terminal_fault_attempts": 1,
+      "event_delivery_failed": false
+    },
+    "event_callback_exception": {
+      "terminal_fault_attempts": 0,
+      "event_delivery_failed": true
+    }
+  },
+  "output_products": {
+    "order": [
+      "undistorted_lidar",
+      "downsampled_lidar",
+      "undistorted_world",
+      "downsampled_world",
+      "undistorted_imu_body"
+    ],
+    "default_mask": 0,
+    "tested_bitmasks": [
+      0, 1, 2, 3, 4, 5, 6, 7,
+      8, 9, 10, 11, 12, 13, 14, 15,
+      16, 17, 18, 19, 20, 21, 22, 23,
+      24, 25, 26, 27, 28, 29, 30, 31
+    ],
+    "representative_memory_product_counts": [
+      0, 1, 2, 5
+    ],
+    "point_fields": [
+      "x",
+      "y",
+      "z",
+      "intensity",
+      "normal_x",
+      "normal_y",
+      "normal_z",
+      "curvature"
+    ],
+    "metadata_fields": [
+      "sequence",
+      "stamp",
+      "frame_id",
+      "width",
+      "height",
+      "is_dense",
+      "sensor_origin",
+      "sensor_orientation"
+    ]
+  },
+  "queue_pressure": {
+    "declared_queue_capacity": 4,
+    "pool_slots": 6,
+    "maximum_normal_in_flight": {
+      "queued": 4,
+      "publishing": 1,
+      "generating": 1
+    },
+    "caller_queue_full_action": "destroy_oldest_then_keep_latest",
+    "core_pool_empty_action": "drop_current_result_increment_counter_continue_estimation",
+    "wait_or_grow": false
+  },
+  "comparison": {
+    "integer_boolean_enum_count_order": "exact",
+    "state_and_covariance": {
+      "absolute": 1e-09,
+      "relative": 1e-09
+    },
+    "point_and_metadata_float": {
+      "absolute": 1e-06,
+      "relative": 1e-06
+    }
+  }
+}
