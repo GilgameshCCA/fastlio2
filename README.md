@@ -36,9 +36,12 @@ vendored 源码，恢复非阻塞统计/timing 契约，并按需生成完整输
 commit 唯一定位。二次整改实现由
 `2e48270854187abe219ecf545574f1722acbd234` 定位，最新完整交付由主题为
 `milestone(phase3-review-fix): close second review findings` 的里程碑
-commit 唯一定位。仓库没有真实 Mid-360 录包，因此三期验收只覆盖确定性数值、
-模块边界、合成容量、构建、接口和无输入启停，不代表真实场景定位精度、
-地图质量、72 小时稳定性或完整端到端等价。详细状态见
+commit 唯一定位。三期验收时仓库没有真实 Mid-360 录包，因此该历史验收只
+覆盖确定性数值、模块边界、合成容量、构建、接口和无输入启停。当前工作树
+已于 2026-07-30 使用用户提供的约 87.54 秒录包完成独立等速端到端验证，
+关闭了单包真实运行、实时性和定性地图缺口；没有独立真值且时长有限，仍不
+代表定量定位精度、闭环精度、72 小时稳定性或完整端到端等价。验证证据见
+[已归档 Mid-360 真实录包验证](重构文档/重构执行文档/归档/Mid-360真实录包验证.md)。详细阶段状态见
 [一期重构任务](重构文档/重构执行文档/归档/一期重构任务.md)，简要说明见
 [一期完成内容总结](重构文档/重构执行文档/重构已完成内容总结.md)；二期
 状态和证据见
@@ -186,7 +189,7 @@ execute the following command to download the image and create the container.
 
 *Script explanation:*
 - The docker run command provided below creates a container with a tag, using an image from Docker Hub. The download duration for this image can differ depending on the user's network speed.
-- This command also establishes a new workspace called ``` docker_ws ```, which serves as a shared folder between the Docker container and the host machine. This branch does not bundle a verified real Mid-360 rosbag; place any user-provided input data in the shared workspace.
+- This command also establishes a new workspace called ``` docker_ws ```, which serves as a shared folder between the Docker container and the host machine. The Git branch does not distribute the large validation recording. This working tree uses `mid360/20260708_175258/px4_topics/`; copy that directory or another user-provided bag into the shared workspace when validating in Docker.
 - Subsequently, a folder with the same name inside the Docker container will receive this file. Users can then easily play the file within Docker.
 - In this example, we've shared the network of the host machine with the Docker container. Consequently, if users execute the ``` rostopic list ``` command, they will observe identical output whether they run it on the host machine or inside the Docker container."
 ### 2.2 Pure C++17 core build
@@ -453,14 +456,25 @@ Long runs can consume substantial memory when the interval is `-1`.
 
 ## 4. Validation data
 
-This branch does not bundle a verified real Mid-360 rosbag. Phase-1 regression
-coverage uses 14 hashed CSV files under `test/data/mid360_preprocessor/`.
+This working tree contains a user-provided ROS 2 Mid-360 recording under
+`mid360/20260708_175258/px4_topics/`. On 2026-07-30 it completed an independent
+87.54-second, real-time end-to-end replay through the current ROS 1 production
+node: 870 normal mapping/Odometry outputs were produced without algorithm
+errors, and all 2,619,100 saved PCD points were finite. The detailed method,
+hashes, timing, map review, and evidence limits are recorded in
+[the archived Mid-360 real-recording validation](重构文档/重构执行文档/归档/Mid-360真实录包验证.md).
+The large recording is not an automated fixture and may not be present in a
+fresh clone.
+
+Phase-1 regression coverage uses 14 hashed CSV files under
+`test/data/mid360_preprocessor/`.
 The original default/feature input and expected-output files were fixed by
 baseline commit `5a10f0d4e91aecabb1f37f171eddbb9f6220ce69`;
 the directed edge, wire, small-plane and plane-interruption fixtures were added
 during review closure. The suite also includes ROS 1 adapter, runtime-path and
-no-input startup/shutdown tests. These checks do not establish real-world
-localization accuracy.
+no-input startup/shutdown tests. Neither these deterministic checks nor the
+single real recording establish quantitative real-world localization accuracy
+or long-duration stability.
 
 ## 5. Upstream historical UAV demonstration
 
