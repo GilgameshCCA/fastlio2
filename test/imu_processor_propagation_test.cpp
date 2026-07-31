@@ -363,10 +363,10 @@ void verifyZeroTimeStep() {
       snapshot.last_imu.has_value() &&
           snapshot.last_imu->sample.raw_timestamp_seconds == 7.25 &&
           snapshot.last_imu->corrected_timestamp_seconds == 0.1 &&
-          snapshot.last_imu->sample.linear_acceleration ==
-              current.sample.linear_acceleration &&
-          snapshot.last_imu->sample.angular_velocity ==
-              current.sample.angular_velocity &&
+          snapshot.last_imu->sample.specific_force_g ==
+              current.sample.specific_force_g &&
+          snapshot.last_imu->sample.angular_velocity_rad_per_second ==
+              current.sample.angular_velocity_rad_per_second &&
           snapshot.last_lidar_end_time_seconds == 0.1,
       "zero-dt propagation did not commit the distinct tail");
   requireNear(

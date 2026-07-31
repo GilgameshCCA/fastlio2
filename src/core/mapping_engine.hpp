@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 
+#include "fast_lio/core/fast_lio_config.hpp"
 #include "fast_lio/core/measurement_group.hpp"
 
 namespace fast_lio {
@@ -40,53 +41,23 @@ namespace core {
  * mutate or retain the engine's filter, map, PCL storage, or frame scratch.
  */
 
-// Existing maximum source-point policy shared with SensorFrontend defaults.
-inline constexpr std::size_t kMaximumMappingSourcePoints = 80000;
-
 /**
- * Existing node parameters required by the mapping algorithm.
+ * Preallocated contiguous destination for one optional full-cloud transform.
  *
- * Distances are metres, FOV is degrees, IMU covariance values retain their
- * existing formula units, and rotations are row-major. Construction rejects
- * non-finite values, nonpositive leaf/cube/range values, invalid rotations,
- * and nonpositive iteration counts before owned algorithm state is created.
- * Source-point capacity remains the fixed core policy above and is not a new
- * ROS parameter.
+ * A null data pointer with zero capacity requests the engine-owned synchronous
+ * scratch path. Otherwise data addresses already-constructed point objects
+ * and capacity bounds every write. Ownership and logical size remain with the
+ * caller; the returned MappingPointCloudView reports the written prefix.
  */
-struct MappingConfig {
-  // Scan voxel leaf size used before matching.
-  double scan_voxel_leaf_size = 0.5;
-  // Map voxel leaf size used by incremental insertion.
-  double map_voxel_leaf_size = 0.5;
-  // Side length of the moving local-map cube.
-  double local_map_cube_length = 1000.0;
-  // Existing LiDAR detection range used by local-map movement.
-  double detection_range = 300.0;
-  // Existing configured FOV before the legacy +10 degree capped adjustment.
-  double field_of_view_degrees = 180.0;
-  // Existing IKFoM maximum iteration parameter.
-  int maximum_iterations = 4;
-  // Enables the existing online extrinsic Jacobian columns.
-  bool estimate_extrinsics = true;
-  // LiDAR-to-IMU translation in metres.
-  std::array<double, 3> lidar_to_imu_translation{};
-  // LiDAR-to-IMU rotation in row-major order.
-  std::array<double, 9> lidar_to_imu_rotation{
-      1.0, 0.0, 0.0,
-      0.0, 1.0, 0.0,
-      0.0, 0.0, 1.0};
-  // Existing scalar gyroscope measurement covariance.
-  double gyroscope_covariance = 0.1;
-  // Existing scalar accelerometer measurement covariance.
-  double accelerometer_covariance = 0.1;
-  // Existing scalar gyroscope-bias covariance.
-  double gyroscope_bias_covariance = 0.0001;
-  // Existing scalar accelerometer-bias covariance.
-  double accelerometer_bias_covariance = 0.0001;
+struct MappingPointCloudBuffer {
+  // First writable preallocated point, or null for engine-owned scratch.
+  MeasurementGroup::Point* data = nullptr;
+  // Maximum writable point count at data.
+  std::size_t capacity = 0;
 };
 
 /**
- * Full-cloud products requested by the synchronous caller for this frame.
+ * Full-cloud products requested by the synchronous or asynchronous caller.
  *
  * Downsampled world points are always produced by the map transaction.
  * Full undistorted world/body products are optional because ROS publication
@@ -98,6 +69,10 @@ struct MappingOutputRequest {
   bool undistorted_world = false;
   // Generates the full undistorted cloud in the IMU body frame.
   bool undistorted_imu_body = false;
+  // Optional caller-owned direct destination for undistorted_world.
+  MappingPointCloudBuffer undistorted_world_destination;
+  // Optional caller-owned direct destination for undistorted_imu_body.
+  MappingPointCloudBuffer undistorted_imu_body_destination;
 };
 
 // Mutually exclusive outcome of one synchronous process() call.

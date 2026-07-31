@@ -217,9 +217,9 @@ std::vector<core::GroupedImuSample> makeGroupedImu(
         "grouped IMU source ID is absent from input");
     for (std::size_t axis = 0; axis < 3; ++axis) {
       requireFixture(
-          raw->second.linear_acceleration[axis] ==
+          raw->second.specific_force_g[axis] ==
                   expected.linear_acceleration[axis] &&
-              raw->second.angular_velocity[axis] ==
+              raw->second.angular_velocity_rad_per_second[axis] ==
                   expected.angular_velocity[axis],
           case_name,
           "raw and grouped IMU payloads differ");

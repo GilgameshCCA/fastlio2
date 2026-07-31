@@ -1,5 +1,7 @@
 #include "fast_lio/core/mid360_preprocessor.hpp"
 
+#include "fast_lio_config_validation.hpp"
+
 #include <cmath>
 #include <stdexcept>
 
@@ -31,17 +33,27 @@ const double kCosine172Point5Degrees = cosineDegrees(172.5);
 
 }  // namespace
 
-Mid360Preprocessor::Mid360Preprocessor(Mid360PreprocessorConfig config)
-    : config_(config) {
-  if (config_.scan_lines < 1 || config_.scan_lines > 128) {
+namespace detail {
+
+// Rejects invalid Mid-360 preprocessing values.
+void validateMid360PreprocessorConfig(
+    const Mid360PreprocessorConfig& config) {
+  if (config.scan_lines < 1 || config.scan_lines > 128) {
     throw std::invalid_argument("scan_lines must be between 1 and 128");
   }
-  if (!std::isfinite(config_.blind) || config_.blind < 0) {
+  if (!std::isfinite(config.blind) || config.blind < 0) {
     throw std::invalid_argument("blind must be finite and non-negative");
   }
-  if (config_.point_filter_num < 1) {
+  if (config.point_filter_num < 1) {
     throw std::invalid_argument("point_filter_num must be at least 1");
   }
+}
+
+}  // namespace detail
+
+Mid360Preprocessor::Mid360Preprocessor(Mid360PreprocessorConfig config)
+    : config_(config) {
+  detail::validateMid360PreprocessorConfig(config_);
 
   scan_points_.resize(static_cast<std::size_t>(config_.scan_lines));
   point_types_.resize(static_cast<std::size_t>(config_.scan_lines));

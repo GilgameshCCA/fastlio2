@@ -327,13 +327,13 @@ void compareCommittedAnchors(
       context + " retained corrected IMU time");
   for (std::size_t axis = 0; axis < 3; ++axis) {
     requireNear(
-        actual.sample.linear_acceleration[axis],
-        expected.sample.linear_acceleration[axis],
+        actual.sample.specific_force_g[axis],
+        expected.sample.specific_force_g[axis],
         kFixtureGroupTolerance,
         context + " retained acceleration");
     requireNear(
-        actual.sample.angular_velocity[axis],
-        expected.sample.angular_velocity[axis],
+        actual.sample.angular_velocity_rad_per_second[axis],
+        expected.sample.angular_velocity_rad_per_second[axis],
         kFixtureGroupTolerance,
         context + " retained angular velocity");
   }

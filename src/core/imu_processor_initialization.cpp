@@ -29,8 +29,9 @@ bool arrayIsFinite(const std::array<double, 3>& values) {
 bool groupedImuIsFinite(const GroupedImuSample& sample) {
   return std::isfinite(sample.sample.raw_timestamp_seconds) &&
       std::isfinite(sample.corrected_timestamp_seconds) &&
-      arrayIsFinite(sample.sample.linear_acceleration) &&
-      arrayIsFinite(sample.sample.angular_velocity);
+      arrayIsFinite(sample.sample.specific_force_g) &&
+      arrayIsFinite(
+          sample.sample.angular_velocity_rad_per_second);
 }
 
 // Reports whether every semantic value in one processor input point is finite.
@@ -173,9 +174,10 @@ bool ImuProcessor::initialize(
   if (!last_imu_.has_value()) {
     candidate_sample_count = 1;
     const auto& acceleration =
-        measurement.imu_samples.front().sample.linear_acceleration;
+        measurement.imu_samples.front().sample.specific_force_g;
     const auto& angular_velocity =
-        measurement.imu_samples.front().sample.angular_velocity;
+        measurement.imu_samples.front()
+            .sample.angular_velocity_rad_per_second;
     candidate_mean_acceleration <<
         acceleration[0], acceleration[1], acceleration[2];
     candidate_mean_angular_velocity <<
@@ -185,8 +187,9 @@ bool ImuProcessor::initialize(
   Eigen::Vector3d current_acceleration;
   Eigen::Vector3d current_angular_velocity;
   for (const GroupedImuSample& grouped : measurement.imu_samples) {
-    const auto& acceleration = grouped.sample.linear_acceleration;
-    const auto& angular_velocity = grouped.sample.angular_velocity;
+    const auto& acceleration = grouped.sample.specific_force_g;
+    const auto& angular_velocity =
+        grouped.sample.angular_velocity_rad_per_second;
     current_acceleration <<
         acceleration[0], acceleration[1], acceleration[2];
     current_angular_velocity <<

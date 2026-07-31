@@ -106,12 +106,12 @@ void compareImu(
       "corrected IMU timestamp changed");
   for (std::size_t axis = 0; axis < 3; ++axis) {
     requireNear(
-        actual.sample.linear_acceleration[axis],
+        actual.sample.specific_force_g[axis],
         expected.linear_acceleration[axis],
         case_name,
         "linear acceleration changed");
     requireNear(
-        actual.sample.angular_velocity[axis],
+        actual.sample.angular_velocity_rad_per_second[axis],
         expected.angular_velocity[axis],
         case_name,
         "angular velocity changed");

@@ -18,8 +18,8 @@ namespace core {
  *   zero-based scan-line index.
  * - Mid360Frame::timestamp_seconds is seconds in the LiDAR source clock and
  *   points retain source order.
- * - ImuSample acceleration is metres per second squared and angular velocity
- *   is radians per second, both in the Mid-360 IMU sensor frame.
+ * - ImuSample specific force retains the native Mid-360 unit `g`; angular
+ *   velocity is radians per second. Both use the Mid-360 IMU sensor frame.
  * - ImuSample::raw_timestamp_seconds is seconds in the IMU source clock.
  *   Clock correction is kept separate by the sensor frontend.
  *
@@ -27,9 +27,17 @@ namespace core {
  *   Mid360Frame frame{stamp, {{x, y, z, reflectivity, tag, line, offset_ns}}};
  *   ImuSample imu{stamp, {ax, ay, az}, {gx, gy, gz}};
  *
- * These are value transport objects only. Adapters must not rotate or rescale
- * their values, and this module must not depend on ROS/Livox types or perform
+ * These are value transport objects only. Adapters must not rotate, rescale,
+ * infer, or convert their values. Callers must provide native `g`, not SI
+ * acceleration. This module must not depend on ROS/Livox types or perform
  * clock synchronization.
+ */
+
+/**
+ * One source-ordered Mid-360 point in the LiDAR sensor frame.
+ *
+ * This value preserves Livox wire fields. It performs no feature extraction,
+ * coordinate transform, timestamp correction, or capacity management.
  */
 struct Mid360Point {
   // Cartesian position in metres in the LiDAR sensor frame.
@@ -44,6 +52,12 @@ struct Mid360Point {
   std::uint32_t offset_time;
 };
 
+/**
+ * One complete Mid-360 frame owned by the receiver after a successful push.
+ *
+ * The vector preserves source order. A frame carries no IMU, corrected clock,
+ * preprocessing result, or mutable reference to frontend storage.
+ */
 struct Mid360Frame {
   // Frame timestamp in seconds in the adapter's source clock.
   double timestamp_seconds;
@@ -51,13 +65,21 @@ struct Mid360Frame {
   std::vector<Mid360Point> points;
 };
 
+/**
+ * One Mid-360 native IMU sample copied by value at the public input boundary.
+ *
+ * `specific_force_g` is the unscaled Driver2/Mid-360 value in `g`;
+ * `angular_velocity_rad_per_second` is in `rad/s`. Both arrays use source IMU
+ * axes. Non-Driver2 callers must provide these exact units and must not use
+ * this type for SI acceleration without converting it to `g` first.
+ */
 struct ImuSample {
   // Seconds in the uncorrected IMU source clock.
   double raw_timestamp_seconds;
-  // Measured x/y/z linear acceleration in m/s^2 in the IMU sensor frame.
-  std::array<double, 3> linear_acceleration;
+  // Measured x/y/z native specific force in g in the IMU sensor frame.
+  std::array<double, 3> specific_force_g;
   // Measured x/y/z angular velocity in rad/s in the IMU sensor frame.
-  std::array<double, 3> angular_velocity;
+  std::array<double, 3> angular_velocity_rad_per_second;
 };
 
 }  // namespace core

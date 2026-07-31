@@ -114,6 +114,7 @@ fast_lio_enable_sanitizers(fast_lio_core_preprocess)
 
 add_library(fast_lio_core_frontend STATIC
   src/core/sensor_frontend.cpp
+  src/core/sensor_frontend_runtime.cpp
 )
 target_compile_features(fast_lio_core_frontend PUBLIC cxx_std_17)
 target_include_directories(fast_lio_core_frontend
@@ -204,14 +205,57 @@ if("FAST_LIO_MAPPING_ENGINE_TESTING"
     "fast_lio_core_mapping must keep the production class definition")
 endif()
 
+add_library(fast_lio_core SHARED
+  src/core/estimation_session.cpp
+  src/core/fast_lio_config_validation.cpp
+  src/core/fast_lio_core.cpp
+  src/core/fast_lio_core_worker.cpp
+  src/core/result_pool.cpp
+  src/core/result_pool_materialization.cpp
+)
+target_compile_features(fast_lio_core PUBLIC cxx_std_17)
+target_compile_definitions(fast_lio_core PRIVATE
+  FAST_LIO_CORE_BUILDING_LIBRARY
+)
+target_include_directories(fast_lio_core
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+target_link_libraries(fast_lio_core
+  PUBLIC
+    Eigen3::Eigen
+    fast_lio::pcl_common
+  PRIVATE
+    fast_lio_core_frontend
+    fast_lio_core_mapping
+    Threads::Threads
+)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"
+   AND UNIX
+   AND NOT APPLE)
+  target_link_options(fast_lio_core PRIVATE
+    "LINKER:--exclude-libs,ALL"
+    "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/cmake/fast_lio_core.map"
+  )
+endif()
+set_target_properties(fast_lio_core PROPERTIES
+  EXPORT_NAME core
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN YES
+)
+fast_lio_enable_sanitizers(fast_lio_core)
+
 set(FAST_LIO_CMAKE_INSTALL_DIR
   "${CMAKE_INSTALL_LIBDIR}/cmake/fast_lio")
 install(TARGETS
+    fast_lio_core
     fast_lio_core_preprocess
     fast_lio_core_frontend
   EXPORT fast_lioCoreTargets
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 install(DIRECTORY include/fast_lio/
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/fast_lio
@@ -254,6 +298,8 @@ if(FAST_LIO_BUILD_TESTS)
 
   add_library(fast_lio_core_frontend_testable STATIC
     src/core/sensor_frontend.cpp
+    src/core/sensor_frontend_runtime.cpp
+    src/core/sensor_frontend_test_access.cpp
   )
   target_compile_features(fast_lio_core_frontend_testable PUBLIC cxx_std_17)
   target_compile_definitions(fast_lio_core_frontend_testable PUBLIC
@@ -268,6 +314,37 @@ if(FAST_LIO_BUILD_TESTS)
   )
   fast_lio_enable_sanitizers(fast_lio_core_frontend_testable)
 
+  add_library(fast_lio_core_testable STATIC
+    src/core/estimation_session.cpp
+    src/core/fast_lio_config_validation.cpp
+    src/core/fast_lio_core.cpp
+    src/core/fast_lio_core_worker.cpp
+    src/core/fast_lio_core_test_hooks.cpp
+    src/core/result_pool.cpp
+    src/core/result_pool_materialization.cpp
+  )
+  target_compile_features(fast_lio_core_testable PUBLIC cxx_std_17)
+  target_compile_definitions(fast_lio_core_testable PRIVATE
+    FAST_LIO_CORE_BUILDING_LIBRARY
+    FAST_LIO_CORE_TESTING
+  )
+  target_include_directories(fast_lio_core_testable
+    PUBLIC
+      ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/core
+  )
+  target_link_libraries(fast_lio_core_testable
+    PUBLIC
+      Eigen3::Eigen
+      fast_lio::pcl_common
+    PRIVATE
+      fast_lio_core_frontend
+      fast_lio_core_mapping_testable
+      Threads::Threads
+  )
+  fast_lio_enable_sanitizers(fast_lio_core_testable)
+
   add_executable(mid360_preprocessor_test
     test/mid360_preprocessor_test.cpp
   )
@@ -279,6 +356,114 @@ if(FAST_LIO_BUILD_TESTS)
   )
   fast_lio_enable_sanitizers(mid360_preprocessor_test)
 
+  add_executable(fast_lio_core_api_test
+    test/fast_lio_config_header_test.cpp
+    test/fast_lio_core_api_test.cpp
+    test/fast_lio_result_header_test.cpp
+  )
+  target_link_libraries(fast_lio_core_api_test PRIVATE
+    fast_lio_core
+  )
+  fast_lio_enable_sanitizers(fast_lio_core_api_test)
+
+  add_executable(fast_lio_core_lifecycle_test
+    test/fast_lio_core_lifecycle_test.cpp
+    test/fast_lio_core_lifecycle_basic_test.cpp
+    test/fast_lio_core_lifecycle_test_support.cpp
+    test/fast_lio_core_start_test.cpp
+    test/fast_lio_core_stop_test.cpp
+  )
+  target_include_directories(fast_lio_core_lifecycle_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core
+  )
+  target_link_libraries(fast_lio_core_lifecycle_test PRIVATE
+    fast_lio_core_testable
+  )
+  fast_lio_enable_sanitizers(fast_lio_core_lifecycle_test)
+
+  add_executable(fast_lio_core_concurrency_test
+    test/fast_lio_core_concurrency_test.cpp
+    test/fast_lio_core_lifecycle_test_support.cpp
+  )
+  target_include_directories(fast_lio_core_concurrency_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core
+  )
+  target_link_libraries(fast_lio_core_concurrency_test PRIVATE
+    fast_lio_core_testable
+  )
+  fast_lio_enable_sanitizers(fast_lio_core_concurrency_test)
+
+  add_executable(fast_lio_core_session_transition_test
+    test/fast_lio_core_session_transition_test.cpp
+    test/fast_lio_core_session_pre_anchor_test.cpp
+    test/fast_lio_core_session_replacement_test.cpp
+    test/fast_lio_core_session_test_support.cpp
+    test/fast_lio_core_lifecycle_test_support.cpp
+  )
+  target_include_directories(
+    fast_lio_core_session_transition_test PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/core
+  )
+  target_link_libraries(
+    fast_lio_core_session_transition_test PRIVATE
+      fast_lio_core_testable
+  )
+  fast_lio_enable_sanitizers(
+    fast_lio_core_session_transition_test)
+
+  add_executable(fast_lio_core_fault_test
+    test/fast_lio_core_fault_test.cpp
+    test/fast_lio_core_mapping_fault_test.cpp
+    test/fast_lio_core_event_fault_test.cpp
+    test/fast_lio_core_fault_test_support.cpp
+    test/fast_lio_core_session_test_support.cpp
+    test/fast_lio_core_lifecycle_test_support.cpp
+  )
+  target_include_directories(fast_lio_core_fault_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core
+  )
+  target_link_libraries(fast_lio_core_fault_test PRIVATE
+    fast_lio_core_testable
+  )
+  fast_lio_enable_sanitizers(fast_lio_core_fault_test)
+
+  add_executable(fast_lio_core_result_pool_test
+    test/fast_lio_core_result_pool_test.cpp
+    test/fast_lio_core_pool_start_test.cpp
+    test/fast_lio_core_backpressure_test.cpp
+    test/fast_lio_core_result_callback_fault_test.cpp
+    test/fast_lio_core_result_callback_test_support.cpp
+    test/fast_lio_core_result_pool_long_run_test.cpp
+    test/fast_lio_core_result_materialization_test.cpp
+    test/fast_lio_result_materialization_test.cpp
+    test/fast_lio_core_fault_test_support.cpp
+    test/fast_lio_core_session_test_support.cpp
+    test/fast_lio_core_lifecycle_test_support.cpp
+  )
+  target_include_directories(fast_lio_core_result_pool_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core
+  )
+  target_link_libraries(fast_lio_core_result_pool_test PRIVATE
+    fast_lio_core_testable
+  )
+  fast_lio_enable_sanitizers(fast_lio_core_result_pool_test)
+
+  add_executable(fast_lio_core_integration_test
+    test/fast_lio_core_integration_test.cpp
+    test/fast_lio_core_integration_test_support.cpp
+    test/fast_lio_core_numeric_integration_test.cpp
+    test/fast_lio_core_lifecycle_test_support.cpp
+    test/fast_lio_core_session_test_support.cpp
+    test/sensor_frontend_fixture_data.cpp
+  )
+  target_include_directories(fast_lio_core_integration_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core
+  )
+  target_link_libraries(fast_lio_core_integration_test PRIVATE
+    fast_lio_core_testable
+  )
+  fast_lio_enable_sanitizers(fast_lio_core_integration_test)
+
   add_executable(sensor_frontend_test
     test/sensor_frontend_test.cpp
     test/sensor_frontend_capacity_test.cpp
@@ -288,6 +473,7 @@ if(FAST_LIO_BUILD_TESTS)
     test/sensor_frontend_grouping_test.cpp
     test/sensor_frontend_long_run_test.cpp
     test/sensor_frontend_reset_test.cpp
+    test/sensor_frontend_runtime_access_test.cpp
     test/sensor_frontend_validation_test.cpp
   )
   target_compile_definitions(sensor_frontend_test PRIVATE
@@ -389,6 +575,37 @@ if(FAST_LIO_BUILD_TESTS)
     add_test(NAME mid360_preprocessor_test
       COMMAND mid360_preprocessor_test
     )
+    add_test(NAME fast_lio_core_api_test
+      COMMAND fast_lio_core_api_test
+    )
+    add_test(NAME fast_lio_core_install_test
+      COMMAND ${CMAKE_COMMAND}
+        -DFAST_LIO_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+        -DFAST_LIO_INSTALL_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/fast_lio_install_test
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/test/verify_core_install.cmake
+    )
+    add_test(NAME fast_lio_core_lifecycle_test
+      COMMAND fast_lio_core_lifecycle_test
+    )
+    add_test(NAME fast_lio_core_concurrency_test
+      COMMAND fast_lio_core_concurrency_test
+    )
+    add_test(NAME fast_lio_core_session_transition_test
+      COMMAND fast_lio_core_session_transition_test
+    )
+    add_test(NAME fast_lio_core_fault_test
+      COMMAND fast_lio_core_fault_test
+    )
+    add_test(NAME fast_lio_core_result_pool_test
+      COMMAND fast_lio_core_result_pool_test
+    )
+    add_test(NAME fast_lio_core_integration_test
+      COMMAND fast_lio_core_integration_test
+    )
+    set_tests_properties(fast_lio_core_integration_test PROPERTIES
+      WORKING_DIRECTORY
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/data/sensor_frontend
+    )
     set_tests_properties(mid360_preprocessor_test PROPERTIES
       WORKING_DIRECTORY
         ${CMAKE_CURRENT_SOURCE_DIR}/test/data/mid360_preprocessor
@@ -448,6 +665,7 @@ if(FAST_LIO_BUILD_ROS1)
     INCLUDE_DIRS
       include
     LIBRARIES
+      fast_lio_core
       fast_lio_core_frontend
       fast_lio_core_preprocess
     CATKIN_DEPENDS

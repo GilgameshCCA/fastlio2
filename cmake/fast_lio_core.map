@@ -1,0 +1,9 @@
+{
+  global:
+    _ZN8fast_lio4core11FastLioCore*;
+    _ZNK8fast_lio4core11FastLioCore*;
+    _ZN8fast_lio4core16FrameResultLease*;
+    _ZNK8fast_lio4core16FrameResultLease*;
+  local:
+    *;
+};

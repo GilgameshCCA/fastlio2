@@ -212,7 +212,7 @@ void verifyDefaultInclusiveLimits() {
   require(
       snapshot.queued_imu_samples == 1 &&
           snapshot.newest_imu.has_value() &&
-          snapshot.newest_imu->sample.linear_acceleration[0] == 1000.0,
+          snapshot.newest_imu->sample.specific_force_g[0] == 1000.0,
       "the IMU capacity trigger was not the new-epoch first sample");
 }
 
@@ -336,8 +336,8 @@ void verifyCompleteOldestFrameEviction() {
           third.imu_samples.size() == 1,
       "eviction changed retained-frame IMU ownership");
   require(
-      first.imu_samples[0].sample.linear_acceleration[0] == 0.0 &&
-          first.imu_samples[1].sample.linear_acceleration[0] == 1.0,
+      first.imu_samples[0].sample.specific_force_g[0] == 0.0 &&
+          first.imu_samples[1].sample.specific_force_g[0] == 1.0,
       "eviction without an anchor removed the oldest IMU");
 }
 
@@ -460,9 +460,9 @@ void verifyEvictionImuTrimmingAnchor() {
           next.imu_samples.size() == 3,
       "eviction lost IMU values required by the next pending frame");
   require(
-      next.imu_samples[0].sample.linear_acceleration[0] == 2.0 &&
-          next.imu_samples[1].sample.linear_acceleration[0] == 3.0 &&
-          next.imu_samples[2].sample.linear_acceleration[0] == 4.0,
+      next.imu_samples[0].sample.specific_force_g[0] == 2.0 &&
+          next.imu_samples[1].sample.specific_force_g[0] == 3.0 &&
+          next.imu_samples[2].sample.specific_force_g[0] == 4.0,
       "next pending frame received the wrong retained IMU prefix");
 
   requireAccepted(

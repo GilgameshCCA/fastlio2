@@ -58,11 +58,11 @@ bool retainedImuValuesEqual(
           actual->sample.raw_timestamp_seconds,
           expected->sample.raw_timestamp_seconds) &&
       arrayValuesEqual(
-          actual->sample.linear_acceleration,
-          expected->sample.linear_acceleration) &&
+          actual->sample.specific_force_g,
+          expected->sample.specific_force_g) &&
       arrayValuesEqual(
-          actual->sample.angular_velocity,
-          expected->sample.angular_velocity) &&
+          actual->sample.angular_velocity_rad_per_second,
+          expected->sample.angular_velocity_rad_per_second) &&
       scalarValuesEqual(
           actual->corrected_timestamp_seconds,
           expected->corrected_timestamp_seconds);

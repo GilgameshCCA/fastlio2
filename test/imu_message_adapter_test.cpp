@@ -14,6 +14,24 @@ namespace {
 
 using fast_lio::core::ImuSample;
 
+template <typename T, typename = void>
+struct HasAmbiguousAcceleration : std::false_type {};
+
+template <typename T>
+struct HasAmbiguousAcceleration<
+    T,
+    std::void_t<decltype(std::declval<T>().linear_acceleration)>>
+    : std::true_type {};
+
+template <typename T, typename = void>
+struct HasAmbiguousAngularVelocity : std::false_type {};
+
+template <typename T>
+struct HasAmbiguousAngularVelocity<
+    T,
+    std::void_t<decltype(std::declval<T>().angular_velocity)>>
+    : std::true_type {};
+
 // Stops the adapter contract test with one precise diagnostic.
 void require(bool condition, const std::string& message) {
   if (!condition) {
@@ -28,18 +46,22 @@ void verifyImuTypeBoundary() {
   using RosAngularVelocityScalar = std::remove_cv_t<std::remove_reference_t<
       decltype(std::declval<sensor_msgs::Imu>().angular_velocity.x)>>;
   using CoreAccelerationScalar =
-      typename decltype(ImuSample::linear_acceleration)::value_type;
+      typename decltype(ImuSample::specific_force_g)::value_type;
   using CoreAngularVelocityScalar =
-      typename decltype(ImuSample::angular_velocity)::value_type;
+      typename decltype(
+          ImuSample::angular_velocity_rad_per_second)::value_type;
 
   static_assert(std::is_same_v<RosAccelerationScalar, double>);
   static_assert(std::is_same_v<RosAngularVelocityScalar, double>);
   static_assert(std::is_same_v<CoreAccelerationScalar, double>);
   static_assert(std::is_same_v<CoreAngularVelocityScalar, double>);
   static_assert(
-      std::tuple_size_v<decltype(ImuSample::linear_acceleration)> == 3);
+      std::tuple_size_v<decltype(ImuSample::specific_force_g)> == 3);
   static_assert(
-      std::tuple_size_v<decltype(ImuSample::angular_velocity)> == 3);
+      std::tuple_size_v<
+          decltype(ImuSample::angular_velocity_rad_per_second)> == 3);
+  static_assert(!HasAmbiguousAcceleration<ImuSample>::value);
+  static_assert(!HasAmbiguousAngularVelocity<ImuSample>::value);
   static_assert(std::is_standard_layout_v<ImuSample>);
 }
 
@@ -62,8 +84,9 @@ sensor_msgs::Imu makeMessage() {
 // Compares every field in the small core-owned IMU value.
 bool samplesEqual(const ImuSample& left, const ImuSample& right) {
   return left.raw_timestamp_seconds == right.raw_timestamp_seconds &&
-      left.linear_acceleration == right.linear_acceleration &&
-      left.angular_velocity == right.angular_velocity;
+      left.specific_force_g == right.specific_force_g &&
+      left.angular_velocity_rad_per_second ==
+          right.angular_velocity_rad_per_second;
 }
 
 // Verifies successful conversion copies only time, acceleration, and velocity.
@@ -76,10 +99,11 @@ void verifySuccessfulConversion() {
       "finite IMU message was rejected");
   require(sample.raw_timestamp_seconds == 12.25, "IMU timestamp changed");
   require(
-      sample.linear_acceleration == std::array<double, 3>{1.0, -2.0, 3.5},
-      "IMU acceleration fields changed");
+      sample.specific_force_g == std::array<double, 3>{1.0, -2.0, 3.5},
+      "IMU specific-force values were converted");
   require(
-      sample.angular_velocity == std::array<double, 3>{-4.0, 5.25, -6.5},
+      sample.angular_velocity_rad_per_second ==
+          std::array<double, 3>{-4.0, 5.25, -6.5},
       "IMU angular-velocity fields changed");
 }
 

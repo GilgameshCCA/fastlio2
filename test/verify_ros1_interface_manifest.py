@@ -32,12 +32,17 @@ SHA256SUMS_RELATIVE_PATH = "test/data/sensor_frontend/SHA256SUMS"
 FROZEN_RESOURCE_DIRECTORIES = ("config", "launch", "msg", "rviz_cfg")
 FROZEN_RESOURCE_FILES = ("package.xml",)
 CURRENT_PUBLIC_HEADERS = {
+    "core/fast_lio_config.hpp",
+    "core/fast_lio_core.hpp",
+    "core/fast_lio_export.hpp",
+    "core/fast_lio_result.hpp",
     "core/measurement_group.hpp",
     "core/mid360_preprocessor.hpp",
     "core/sensor_data.hpp",
     "core/sensor_frontend.hpp",
 }
 CURRENT_INSTALL_ENTRIES = {
+    ("lib", "SHARED_LIBRARY", "libfast_lio_core.so"),
     ("lib", "STATIC_LIBRARY", "libfast_lio_core_frontend.a"),
     ("lib", "STATIC_LIBRARY", "libfast_lio_core_preprocess.a"),
     ("include/fast_lio", "DIRECTORY", "fast_lio"),
@@ -732,8 +737,9 @@ def verify_selected_logs(
     adapter = (
         REPOSITORY / "src/ros1/mid360_message_adapter.cpp").read_text(
             encoding="utf-8")
-    frontend = (REPOSITORY / "src/core/sensor_frontend.cpp").read_text(
-        encoding="utf-8")
+    frontend_runtime = (
+        REPOSITORY / "src/core/sensor_frontend_runtime.cpp").read_text(
+            encoding="utf-8")
     runtime_paths = (REPOSITORY / "src/ros1/runtime_paths.cpp").read_text(
         encoding="utf-8")
     lidar_logs = extract_function(node, "log_lidar_push_result")
@@ -762,7 +768,7 @@ def verify_selected_logs(
     )
 
     require_fragments(
-        frontend,
+        frontend_runtime,
         "lidar_imu_difference_over_10_seconds_without_self_sync",
         (
             "kUnsynchronizedWarningThresholdSeconds = 10.0",
@@ -786,7 +792,7 @@ def verify_selected_logs(
 
     # D2-4 retains the canonical latest-corrected-IMU self-sync comparison.
     require_fragments(
-        frontend,
+        frontend_runtime,
         "self_sync_established",
         (
             "shouldEstablishSelfSync(",
@@ -1056,7 +1062,11 @@ def verify_exported_libraries(config: str) -> None:
     ]
     require(
         package_targets
-        == ["fast_lio_core_frontend", "fast_lio_core_preprocess"],
+        == [
+            "fast_lio_core",
+            "fast_lio_core_frontend",
+            "fast_lio_core_preprocess",
+        ],
         "catkin exported core target inventory differs",
     )
 

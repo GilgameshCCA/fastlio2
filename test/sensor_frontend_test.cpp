@@ -5,6 +5,7 @@
 #include "sensor_frontend_grouping_test.hpp"
 #include "sensor_frontend_long_run_test.hpp"
 #include "sensor_frontend_reset_test.hpp"
+#include "sensor_frontend_runtime_access_test.hpp"
 #include "sensor_frontend_test_access.hpp"
 #include "sensor_frontend_validation_test.hpp"
 
@@ -329,8 +330,8 @@ void verifyFixedOffsetTime() {
       grouped.corrected_timestamp_seconds, 20.005,
       "fixed-mode corrected timestamp changed");
   require(
-      grouped.sample.linear_acceleration[2] == 3.0 &&
-          grouped.sample.angular_velocity[2] == 6.0,
+      grouped.sample.specific_force_g[2] == 3.0 &&
+          grouped.sample.angular_velocity_rad_per_second[2] == 6.0,
       "fixed mode changed the IMU payload");
   require(
       !snapshot.auto_offset_seconds.has_value(),
@@ -486,6 +487,7 @@ int main() {
     fast_lio::core::test::runSensorFrontendEpochTests();
     fast_lio::core::test::runSensorFrontendResetTests();
     fast_lio::core::test::runSensorFrontendLongRunTests();
+    verifySensorFrontendRuntimeAccessContract();
     std::cout << "sensor frontend task-3.4 contract passed\n";
     return 0;
   } catch (const std::exception& error) {

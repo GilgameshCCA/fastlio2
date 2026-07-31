@@ -388,6 +388,31 @@ void verifyPreflightStrongGuarantee(
               MappingFaultReason::kInvalidInput &&
           snapshotsEqual(before, engine.snapshot()),
       "mapping engine invalid-input fault was not a strong guarantee");
+
+  std::array<MeasurementGroup::Point, 1> undersized_storage;
+  MappingOutputRequest undersized_request;
+  undersized_request.undistorted_world = true;
+  undersized_request.undistorted_world_destination = {
+      undersized_storage.data(), undersized_storage.size()};
+  MeasurementGroup undersized_destination{
+      44,
+      1.0,
+      1.1,
+      std::make_unique<MeasurementGroup::PointCloud>(
+          planeCloud(9)),
+      {}};
+  const MappingResult destination_result =
+      engine.process(
+          undersized_destination,
+          1.0,
+          undersized_request);
+  requireMappingFixture(
+      destination_result.status ==
+              MappingProcessStatus::kFault &&
+          destination_result.fault ==
+              MappingFaultReason::kInvalidInput &&
+          snapshotsEqual(before, engine.snapshot()),
+      "mapping destination capacity was not rejected atomically");
 }
 
 // Replays real initialization/propagation then two complete mapping groups.
@@ -563,8 +588,74 @@ void verifySuccessfulProcessSequence(
           snapshot.state.orientation_quaternion,
       "mapping engine did not preserve current IKFoM quaternion coefficients");
 
-  const MappingEngineSnapshot warmed = snapshot;
-  double next_begin_time_seconds = 10.24;
+  std::vector<MeasurementGroup::Point> direct_world(
+      kMaximumMappingSourcePoints);
+  std::vector<MeasurementGroup::Point> direct_body(
+      kMaximumMappingSourcePoints);
+  MappingOutputRequest direct_outputs;
+  direct_outputs.undistorted_world = true;
+  direct_outputs.undistorted_imu_body = true;
+  direct_outputs.undistorted_world_destination = {
+      direct_world.data(), direct_world.size()};
+  direct_outputs.undistorted_imu_body_destination = {
+      direct_body.data(), direct_body.size()};
+  MeasurementGroup direct_group =
+      mappingGroup(17, 10.24);
+  const MappingResult direct = engine.process(
+      direct_group,
+      first_lidar_time_seconds,
+      direct_outputs);
+  requireMappingFixture(
+      direct.status == MappingProcessStatus::kUpdated &&
+          direct.output_eligible &&
+          direct.propagation.has_value() &&
+          direct.undistorted_world.cloud == nullptr &&
+          direct.undistorted_world.data ==
+              direct_world.data() &&
+          direct.undistorted_world.size == 9 &&
+          direct.undistorted_imu_body.cloud == nullptr &&
+          direct.undistorted_imu_body.data ==
+              direct_body.data() &&
+          direct.undistorted_imu_body.size == 9 &&
+          direct.undistorted_world.metadata.width == 9 &&
+          direct.undistorted_world.metadata.height == 1 &&
+          direct.undistorted_world.metadata.is_dense &&
+          direct.undistorted_imu_body.metadata
+                  .sensor_orientation[3] ==
+              1.0F,
+      "mapping engine did not write full products directly");
+  for (std::size_t index = 0;
+       index < direct.undistorted_lidar.size;
+       ++index) {
+    requireMappingFixture(
+        std::isfinite(direct_world[index].x) &&
+            std::isfinite(direct_world[index].y) &&
+            std::isfinite(direct_world[index].z) &&
+            std::isfinite(direct_body[index].x) &&
+            std::isfinite(direct_body[index].y) &&
+            std::isfinite(direct_body[index].z) &&
+            direct_world[index].intensity ==
+                direct.undistorted_lidar.data[index].intensity &&
+            direct_body[index].intensity ==
+                direct.undistorted_lidar.data[index].intensity &&
+            direct_world[index].normal_x == 0.0F &&
+            direct_world[index].normal_y == 0.0F &&
+            direct_world[index].normal_z == 0.0F &&
+            direct_world[index].curvature == 0.0F &&
+            direct_body[index].normal_x == 0.0F &&
+            direct_body[index].normal_y == 0.0F &&
+            direct_body[index].normal_z == 0.0F &&
+            direct_body[index].curvature == 0.0F,
+        "direct full-cloud point fields changed");
+  }
+
+  const MappingEngineSnapshot warmed = engine.snapshot();
+  requireMappingFixture(
+      warmed.undistorted_world_transform_count == 2 &&
+          warmed.undistorted_imu_body_transform_count == 2,
+      "direct full-cloud transforms were not gated exactly once");
+  double next_begin_time_seconds =
+      direct.propagation->lidar_end_time_seconds;
   std::size_t maximum_map_total =
       warmed.map_total_point_count;
   std::size_t maximum_map_valid =

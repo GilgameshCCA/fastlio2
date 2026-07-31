@@ -87,10 +87,10 @@ void requireSameGroupedImu(
   require(
       actual->sample.raw_timestamp_seconds ==
               expected->sample.raw_timestamp_seconds &&
-          actual->sample.linear_acceleration ==
-              expected->sample.linear_acceleration &&
-          actual->sample.angular_velocity ==
-              expected->sample.angular_velocity &&
+          actual->sample.specific_force_g ==
+              expected->sample.specific_force_g &&
+          actual->sample.angular_velocity_rad_per_second ==
+              expected->sample.angular_velocity_rad_per_second &&
           actual->corrected_timestamp_seconds ==
               expected->corrected_timestamp_seconds,
       description + " changed value or payload");
@@ -239,7 +239,7 @@ void verifyNonFiniteImuRejection() {
       "NaN raw IMU timestamp rejection");
 
   ImuSample invalid_acceleration = makeImu(2.0);
-  invalid_acceleration.linear_acceleration[1] = infinity;
+  invalid_acceleration.specific_force_g[1] = infinity;
   requireRejected(
       frontend.pushImu(invalid_acceleration), 0, 2,
       "infinite IMU acceleration");
@@ -248,7 +248,7 @@ void verifyNonFiniteImuRejection() {
       "infinite IMU acceleration rejection");
 
   ImuSample invalid_velocity = makeImu(2.0);
-  invalid_velocity.angular_velocity[2] = nan;
+  invalid_velocity.angular_velocity_rad_per_second[2] = nan;
   requireRejected(
       frontend.pushImu(invalid_velocity), 0, 3,
       "NaN IMU angular velocity");

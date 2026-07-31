@@ -165,9 +165,9 @@ void verifyFirstInitializationGolden() {
           snapshot.needs_initialization &&
           snapshot.last_imu.has_value() &&
           snapshot.last_imu->sample.raw_timestamp_seconds == 10.05 &&
-          snapshot.last_imu->sample.linear_acceleration ==
+          snapshot.last_imu->sample.specific_force_g ==
               std::array<double, 3>{3.0, 4.0, -11.0} &&
-          snapshot.last_imu->sample.angular_velocity ==
+          snapshot.last_imu->sample.angular_velocity_rad_per_second ==
               std::array<double, 3>{3.0, -4.0, 5.0} &&
           snapshot.last_imu->corrected_timestamp_seconds == 10.05 &&
           snapshot.last_lidar_end_time_seconds == 10.1,
@@ -269,9 +269,9 @@ void verifyInitializationThreshold() {
             snapshot.needs_initialization == (index < 10) &&
             snapshot.last_imu.has_value() &&
             snapshot.last_imu->sample.raw_timestamp_seconds == end_time &&
-            snapshot.last_imu->sample.linear_acceleration ==
+            snapshot.last_imu->sample.specific_force_g ==
                 std::array<double, 3>{0.0, 0.0, -9.81} &&
-            snapshot.last_imu->sample.angular_velocity ==
+            snapshot.last_imu->sample.angular_velocity_rad_per_second ==
                 std::array<double, 3>{0.0, 0.0, 0.0} &&
             snapshot.last_imu->corrected_timestamp_seconds == end_time &&
             snapshot.last_lidar_end_time_seconds == end_time,

@@ -24,12 +24,13 @@ bool convertImuMessage(
   if (!std::isfinite(candidate.raw_timestamp_seconds)) {
     return false;
   }
-  for (double value : candidate.linear_acceleration) {
+  for (double value : candidate.specific_force_g) {
     if (!std::isfinite(value)) {
       return false;
     }
   }
-  for (double value : candidate.angular_velocity) {
+  for (double value :
+       candidate.angular_velocity_rad_per_second) {
     if (!std::isfinite(value)) {
       return false;
     }

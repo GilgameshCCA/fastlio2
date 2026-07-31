@@ -138,7 +138,7 @@ void verifyAutomaticDomainLidarRollbackReset() {
       "LiDAR rollback self-sync establishment");
 
   ImuSample invalid = makeImu(99.9, 7.0);
-  invalid.angular_velocity[0] =
+  invalid.angular_velocity_rad_per_second[0] =
       std::numeric_limits<double>::infinity();
   const PushResult rejection = frontend.pushImu(invalid);
   require(
@@ -200,7 +200,7 @@ void verifyAutomaticDomainLidarRollbackReset() {
       group.epoch_id == 2 &&
           group.lidar->front().intensity == 20 &&
           group.imu_samples.size() == 1 &&
-          group.imu_samples[0].sample.linear_acceleration[0] == 2.0,
+          group.imu_samples[0].sample.specific_force_g[0] == 2.0,
       "LiDAR rollback mixed the old automatic epoch into its group");
   const FrontendState state = frontend.state();
   require(
@@ -272,7 +272,7 @@ void verifyAutomaticDomainGapReset() {
   require(
       group.lidar->front().intensity == 40 &&
           group.imu_samples.size() == 1 &&
-          group.imu_samples[0].sample.linear_acceleration[0] == 3.0,
+          group.imu_samples[0].sample.specific_force_g[0] == 3.0,
       "IMU gap F retained an old anchor or crossed epoch input");
 }
 
@@ -307,7 +307,7 @@ void verifyAutomaticDomainCapacityReset() {
           !snapshot.has_pending_lidar &&
           snapshot.queued_imu_samples == 1 &&
           snapshot.newest_imu.has_value() &&
-          snapshot.newest_imu->sample.linear_acceleration[0] == 5.0,
+          snapshot.newest_imu->sample.specific_force_g[0] == 5.0,
       "IMU capacity F retained automatic-domain or old input state");
   requireNear(
       snapshot.newest_imu->corrected_timestamp_seconds, 199.65,

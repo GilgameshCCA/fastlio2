@@ -12,6 +12,8 @@
 namespace fast_lio {
 namespace core {
 
+class SensorFrontendRuntimeAccess;
+
 #ifdef FAST_LIO_SENSOR_FRONTEND_TESTING
 class SensorFrontendTestAccess;
 #endif
@@ -39,11 +41,11 @@ inline constexpr double kMaxRawImuIntervalSeconds = 0.020001;
  *   auto_offset = lidar_raw + 0.1 s - latest_corrected_imu, after which
  *   corrected IMU time is raw + auto_offset. The auto offset replaces rather
  *   than adds to the fixed offset.
- * - Capacity defaults count queued plus pending LiDAR frames/points, complete
- *   points per frame, and queued IMU values. Each maximum is inclusive:
+ * - Capacity defaults count queued, in-flight, and pending LiDAR frames/points,
+ *   complete points per frame, and queued IMU values. Each maximum is inclusive:
  *   20 frames, 80000 points per frame, 400000 total points, and 1000 IMU
- *   values are accepted at the defaults; pending counts toward both LiDAR
- *   limits. The next valid IMU insertion starts a new epoch.
+ *   values are accepted at the defaults; in-flight and pending each count
+ *   toward both LiDAR limits. The next valid IMU insertion starts a new epoch.
  * - The defaults use the published 200000 points/s, typical 10 Hz LiDAR,
  *   maximum 500 Hz IMU, and a conservative two-second window. They are core
  *   input policies, not observed high-water marks or Mid-360 message/device
@@ -204,8 +206,9 @@ struct FrontendState {
  *   kMaxRawImuIntervalSeconds are valid. A corrected IMU time equal to the
  *   pending LiDAR end time belongs to the current group.
  * - Non-finite input is rejected before accepted state changes. LiDAR capacity
- *   rejection and eviction do not start a new epoch; pending is never evicted,
- *   and eviction removes only complete oldest unprocessed queued frames.
+ *   rejection and eviction do not start a new epoch; in-flight and pending
+ *   frames are never evicted, and eviction removes only complete oldest
+ *   unprocessed queued frames.
  *   LiDAR source time and IMU source time/acceleration/angular velocity are
  *   the push-time finite fields. A non-finite derived corrected time or
  *   self-sync offset is rejected before it enters frontend state.
@@ -271,6 +274,7 @@ class SensorFrontend {
   FrontendState state() const noexcept;
 
  private:
+  friend class SensorFrontendRuntimeAccess;
 #ifdef FAST_LIO_SENSOR_FRONTEND_TESTING
   friend class SensorFrontendTestAccess;
 #endif

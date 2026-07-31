@@ -1,5 +1,6 @@
 #include "mapping_engine.hpp"
 
+#include "fast_lio_config_validation.hpp"
 #include "imu_processor.hpp"
 #include "local_map.hpp"
 #include "mapping_math.hpp"
@@ -53,8 +54,12 @@ bool rotationIsValid(const std::array<double, 9>& values) {
               kRotationValidationTolerance);
 }
 
-// Rejects invalid construction values before any algorithm owner is created.
-void validateConfig(const MappingConfig& config) {
+}  // namespace
+
+namespace detail {
+
+// Rejects invalid mapping numeric values or extrinsic rotation.
+void validateMappingConfig(const MappingConfig& config) {
   const std::array<double, 9> scalars{
       config.scan_voxel_leaf_size,
       config.map_voxel_leaf_size,
@@ -81,9 +86,13 @@ void validateConfig(const MappingConfig& config) {
   }
 }
 
+}  // namespace detail
+
+namespace {
+
 // Returns a validated configuration for use before any owner construction.
 MappingConfig checkedConfig(MappingConfig config) {
-  validateConfig(config);
+  detail::validateMappingConfig(config);
   return config;
 }
 
@@ -176,6 +185,17 @@ MappingPointCloudView cloudView(const ImuPointCloud& cloud) {
   return result;
 }
 
+// Returns fresh transformed-cloud metadata without constructing a PCL cloud.
+MappingCloudMetadata transformedCloudMetadata(
+    std::size_t point_count) {
+  MappingCloudMetadata result;
+  result.width = static_cast<std::uint32_t>(point_count);
+  result.height = 1;
+  result.is_dense = true;
+  result.sensor_orientation[3] = 1.0F;
+  return result;
+}
+
 // Recreates the fresh transformed-cloud metadata used by legacy publishers.
 void resetTransformedCloud(
     std::size_t point_count,
@@ -187,17 +207,32 @@ void resetTransformedCloud(
   cloud.resize(point_count);
 }
 
-// Transforms one complete LiDAR cloud with the legacy zeroed output fields.
+// Transforms one cloud into caller storage or the synchronous PCL scratch.
 template <typename Transform>
-void transformCloud(
+MappingPointCloudView transformCloud(
     const ImuPointCloud& source,
     const state_ikfom& state,
     Transform transform,
-    ImuPointCloud& target) {
+    MappingPointCloudBuffer destination,
+    ImuPointCloud& fallback) {
+  if (destination.data != nullptr) {
+    for (std::size_t index = 0; index < source.size(); ++index) {
+      destination.data[index] =
+          transform(source.points[index], state);
+    }
+    MappingPointCloudView result;
+    result.data = source.empty() ? nullptr : destination.data;
+    result.size = source.size();
+    result.metadata = transformedCloudMetadata(source.size());
+    return result;
+  }
+
+  ImuPointCloud& target = fallback;
   resetTransformedCloud(source.size(), target);
   for (std::size_t index = 0; index < source.size(); ++index) {
     target.points[index] = transform(source.points[index], state);
   }
+  return cloudView(target);
 }
 
 // Maps current IKFoM P into ROS pose covariance order without frame lag.
@@ -241,7 +276,8 @@ MappingResult faultResult(MappingFaultReason reason) {
 // Checks values that must fail before owned processor/filter/map mutation.
 MappingFaultReason preflightFault(
     const MeasurementGroup& measurement,
-    double first_lidar_time_seconds) {
+    double first_lidar_time_seconds,
+    const MappingOutputRequest& output_request) {
   if (measurement.lidar == nullptr ||
       !std::isfinite(first_lidar_time_seconds) ||
       !std::isfinite(measurement.lidar_begin_time_seconds) ||
@@ -255,6 +291,21 @@ MappingFaultReason preflightFault(
   if (measurement.lidar->size() >
       kMaximumMappingSourcePoints) {
     return MappingFaultReason::kSourcePointCapacity;
+  }
+  const auto destination_is_invalid =
+      [&measurement](const MappingPointCloudBuffer& destination) {
+        return (destination.data == nullptr) !=
+                (destination.capacity == 0) ||
+            (destination.data != nullptr &&
+             destination.capacity < measurement.lidar->size());
+      };
+  if ((output_request.undistorted_world &&
+       destination_is_invalid(
+           output_request.undistorted_world_destination)) ||
+      (output_request.undistorted_imu_body &&
+       destination_is_invalid(
+           output_request.undistorted_imu_body_destination))) {
+    return MappingFaultReason::kInvalidInput;
   }
   return MappingFaultReason::kNone;
 }
@@ -377,7 +428,10 @@ MappingResult MappingEngine::process(
     MappingOutputRequest output_request) {
   const double processing_started = omp_get_wtime();
   const MappingFaultReason preflight =
-      preflightFault(measurement, first_lidar_time_seconds);
+      preflightFault(
+          measurement,
+          first_lidar_time_seconds,
+          output_request);
   if (preflight != MappingFaultReason::kNone) {
     return faultResult(preflight);
   }
@@ -511,28 +565,26 @@ MappingResult MappingEngine::process(
   const double map_commit_finished = omp_get_wtime();
 
   if (output_request.undistorted_world) {
-    transformCloud(
+    result.undistorted_world = transformCloud(
         impl_->undistorted,
         updated_state,
         transformLidarPointToWorld,
+        output_request.undistorted_world_destination,
         impl_->undistorted_world);
 #ifdef FAST_LIO_MAPPING_ENGINE_TESTING
     ++impl_->undistorted_world_transform_count;
 #endif
-    result.undistorted_world =
-        cloudView(impl_->undistorted_world);
   }
   if (output_request.undistorted_imu_body) {
-    transformCloud(
+    result.undistorted_imu_body = transformCloud(
         impl_->undistorted,
         updated_state,
         transformLidarPointToImu,
+        output_request.undistorted_imu_body_destination,
         impl_->undistorted_imu_body);
 #ifdef FAST_LIO_MAPPING_ENGINE_TESTING
     ++impl_->undistorted_imu_body_transform_count;
 #endif
-    result.undistorted_imu_body =
-        cloudView(impl_->undistorted_imu_body);
   }
 
   const ScanToMapStatistics matcher =

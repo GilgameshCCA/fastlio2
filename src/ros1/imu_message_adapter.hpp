@@ -15,8 +15,9 @@ namespace ros1 {
  * - convertImuMessage() copies the source timestamp, linear acceleration, and
  *   angular velocity into one ROS-independent core value.
  *
- * Values retain seconds, m/s^2, rad/s, and source IMU axes. A non-finite
- * copied field returns false and leaves the target unchanged. Orientation,
+ * Values retain seconds, Mid-360 native specific force `g`, `rad/s`, and
+ * source IMU axes; no scaling or unit inference occurs. A non-finite copied
+ * field returns false and leaves the target unchanged. Orientation,
  * covariance, frame id, buffering, clock correction, synchronization,
  * preprocessing, processor math, and epoch coordination are outside this
  * module. Core code must not depend on this ROS adapter.

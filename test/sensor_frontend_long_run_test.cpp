@@ -279,10 +279,10 @@ void verifyWarmCapacityStabilityAndImuValues() {
     require(
         grouped.sample.raw_timestamp_seconds == 0.0 &&
             grouped.corrected_timestamp_seconds == 0.0 &&
-            grouped.sample.linear_acceleration[0] == identity &&
-            grouped.sample.linear_acceleration[2] == identity + 0.5 &&
-            grouped.sample.angular_velocity[0] == -identity &&
-            grouped.sample.angular_velocity[2] == -identity - 0.5,
+            grouped.sample.specific_force_g[0] == identity &&
+            grouped.sample.specific_force_g[2] == identity + 0.5 &&
+            grouped.sample.angular_velocity_rad_per_second[0] == -identity &&
+            grouped.sample.angular_velocity_rad_per_second[2] == -identity - 0.5,
         "maximum IMU group did not preserve value payloads");
   }
 
@@ -352,9 +352,9 @@ void verifyWarmCapacityStabilityAndImuValues() {
         takeReady(frontend, "ordinary long-run group");
     require(
         group.imu_samples.size() == 1 &&
-            group.imu_samples.front().sample.linear_acceleration[0] ==
+            group.imu_samples.front().sample.specific_force_g[0] ==
                 identity &&
-            group.imu_samples.front().sample.angular_velocity[2] ==
+            group.imu_samples.front().sample.angular_velocity_rad_per_second[2] ==
                 -identity - 0.5,
         "ordinary long-run group changed its IMU value");
 

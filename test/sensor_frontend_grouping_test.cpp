@@ -212,7 +212,7 @@ void verifyNotReadyAndFutureRetention() {
   MeasurementGroup group = takeReady(frontend, "future retention");
   require(group.imu_samples.size() == 1, "future IMU entered current group");
   require(
-      group.imu_samples[0].sample.linear_acceleration[0] == 1,
+      group.imu_samples[0].sample.specific_force_g[0] == 1,
       "early IMU identity changed");
 
   snapshot = SensorFrontendTestAccess::snapshot(frontend);
@@ -220,7 +220,7 @@ void verifyNotReadyAndFutureRetention() {
   require(snapshot.queued_imu_samples == 1, "ready lost future IMU");
   require(
       snapshot.newest_imu.has_value() &&
-          snapshot.newest_imu->sample.linear_acceleration[0] == 2,
+          snapshot.newest_imu->sample.specific_force_g[0] == 2,
       "wrong IMU remained for the next group");
 }
 
@@ -267,8 +267,8 @@ void verifyEqualEndOwnership() {
       earlier.imu_samples.size() == 2,
       "earlier-plus-equal group did not contain both IMUs");
   require(
-      earlier.imu_samples[0].sample.linear_acceleration[0] == 11 &&
-          earlier.imu_samples[1].sample.linear_acceleration[0] == 12,
+      earlier.imu_samples[0].sample.specific_force_g[0] == 11 &&
+          earlier.imu_samples[1].sample.specific_force_g[0] == 12,
       "equal-end grouping changed IMU order");
 }
 
@@ -392,8 +392,8 @@ void verifyFixedOffsetGoldenGroups() {
   MeasurementGroup second = takeReady(frontend, "fixed group one");
   require(second.imu_samples.size() == 2, "fixed second IMU count changed");
   require(
-      second.imu_samples[0].sample.linear_acceleration[0] == 2 &&
-          second.imu_samples[1].sample.linear_acceleration[0] == 3,
+      second.imu_samples[0].sample.specific_force_g[0] == 2 &&
+          second.imu_samples[1].sample.specific_force_g[0] == 3,
       "fixed groups duplicated or omitted an IMU");
   requireNear(
       second.imu_samples[0].corrected_timestamp_seconds, 20.025,
@@ -414,7 +414,7 @@ void verifyFixedOffsetGoldenGroups() {
   require(snapshot.queued_imu_samples == 1, "fixed groups lost future IMU");
   require(
       snapshot.newest_imu.has_value() &&
-          snapshot.newest_imu->sample.linear_acceleration[0] == 4,
+          snapshot.newest_imu->sample.specific_force_g[0] == 4,
       "fixed groups retained the wrong future IMU");
 }
 

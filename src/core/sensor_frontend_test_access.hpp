@@ -39,6 +39,10 @@ struct SensorFrontendTestSnapshot {
   std::size_t queued_imu_samples;
   // Whether one preprocessed LiDAR frame is waiting for grouping.
   bool has_pending_lidar;
+  // Whether one raw frame is exclusively owned by preprocessing.
+  bool has_in_flight_lidar;
+  // Source points reserved by the in-flight raw frame.
+  std::size_t in_flight_source_points;
   // Source-point count retained after the pending raw frame is released.
   std::size_t pending_source_points;
   // Preprocessed points owned by the pending frame.
@@ -65,7 +69,8 @@ struct SensorFrontendTestSnapshot {
  * Read-only storage snapshot used by the task-3.4 long-run test.
  *
  * Contract:
- * - LiDAR frame and source-point counts include queued plus pending input.
+ * - LiDAR frame and source-point counts include queued, in-flight, and pending
+ *   input.
  * - High-water marks are lifetime maxima retained across frontend epochs.
  * - preprocessing covers every frontend-owned vector/PCL scratch container
  *   reused across frames.
@@ -76,9 +81,9 @@ struct SensorFrontendTestSnapshot {
  * be treated as process memory, RSS, or total allocation counts.
  */
 struct SensorFrontendStorageSnapshot {
-  // Current queued-plus-pending LiDAR frame count.
+  // Current queued, in-flight, plus pending LiDAR frame count.
   std::size_t lidar_frames_including_pending;
-  // Current queued-plus-pending source-point count.
+  // Current queued, in-flight, plus pending source-point count.
   std::size_t lidar_source_points_including_pending;
   // Current corrected-time IMU value count.
   std::size_t imu_samples;
@@ -87,9 +92,9 @@ struct SensorFrontendStorageSnapshot {
   // Current source and processed point counts owned by pending.
   std::size_t pending_source_points;
   std::size_t pending_output_points;
-  // Lifetime maximum queued-plus-pending LiDAR frame count.
+  // Lifetime maximum queued, in-flight, plus pending LiDAR frame count.
   std::size_t lidar_frames_high_water_mark;
-  // Lifetime maximum queued-plus-pending source-point count.
+  // Lifetime maximum queued, in-flight, plus pending source-point count.
   std::size_t lidar_source_points_high_water_mark;
   // Lifetime maximum corrected-time IMU value count.
   std::size_t imu_samples_high_water_mark;

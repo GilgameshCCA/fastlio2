@@ -203,7 +203,7 @@ void verifyLidarRollbackEpoch() {
       after_anchor_reset.lidar->front().intensity == 60 &&
           after_anchor_reset.imu_samples.size() == 1 &&
           after_anchor_reset.imu_samples[0]
-                  .sample.linear_acceleration[0] == 8.0,
+                  .sample.specific_force_g[0] == 8.0,
       "an old-epoch trimming anchor removed new-epoch IMU");
 }
 
@@ -255,7 +255,7 @@ void verifyImuTimeTransitionPriority() {
   require(
       snapshot.queued_imu_samples == 1 &&
           snapshot.newest_imu.has_value() &&
-          snapshot.newest_imu->sample.linear_acceleration[0] == 2.0,
+          snapshot.newest_imu->sample.specific_force_g[0] == 2.0,
       "IMU rollback did not retain only its trigger");
   requireNear(
       snapshot.newest_imu->corrected_timestamp_seconds, 0.25,
@@ -277,7 +277,7 @@ void verifyImuTimeTransitionPriority() {
   require(
       snapshot.queued_imu_samples == 1 &&
           snapshot.newest_imu.has_value() &&
-          snapshot.newest_imu->sample.linear_acceleration[0] == 3.0,
+          snapshot.newest_imu->sample.specific_force_g[0] == 3.0,
       "IMU gap did not retain only its trigger");
   requireNear(
       snapshot.newest_imu->corrected_timestamp_seconds,
@@ -345,7 +345,7 @@ void verifyImuCapacityEpochIsolation() {
           !snapshot.has_pending_lidar &&
           snapshot.queued_imu_samples == 1 &&
           snapshot.newest_imu.has_value() &&
-          snapshot.newest_imu->sample.linear_acceleration[0] == 4.0,
+          snapshot.newest_imu->sample.specific_force_g[0] == 4.0,
       "IMU capacity F did not retain only its trigger sample");
   require(
       !snapshot.last_raw_lidar_time_seconds.has_value() &&
@@ -374,7 +374,7 @@ void verifyImuCapacityEpochIsolation() {
       group.epoch_id == 1 &&
           group.lidar->front().intensity == 40 &&
           group.imu_samples.size() == 1 &&
-          group.imu_samples[0].sample.linear_acceleration[0] == 4.0,
+          group.imu_samples[0].sample.specific_force_g[0] == 4.0,
       "IMU capacity epoch mixed old and new input");
   requireNear(
       group.lidar_end_time_seconds, 50.02,

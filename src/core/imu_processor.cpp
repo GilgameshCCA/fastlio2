@@ -180,25 +180,25 @@ bool ImuProcessor::canPropagate(
       Eigen::Vector3d average_angular_velocity;
       average_angular_velocity <<
           0.5 * (
-              head->sample.angular_velocity[0] +
-              tail.sample.angular_velocity[0]),
+              head->sample.angular_velocity_rad_per_second[0] +
+              tail.sample.angular_velocity_rad_per_second[0]),
           0.5 * (
-              head->sample.angular_velocity[1] +
-              tail.sample.angular_velocity[1]),
+              head->sample.angular_velocity_rad_per_second[1] +
+              tail.sample.angular_velocity_rad_per_second[1]),
           0.5 * (
-              head->sample.angular_velocity[2] +
-              tail.sample.angular_velocity[2]);
+              head->sample.angular_velocity_rad_per_second[2] +
+              tail.sample.angular_velocity_rad_per_second[2]);
       Eigen::Vector3d average_acceleration;
       average_acceleration <<
           0.5 * (
-              head->sample.linear_acceleration[0] +
-              tail.sample.linear_acceleration[0]),
+              head->sample.specific_force_g[0] +
+              tail.sample.specific_force_g[0]),
           0.5 * (
-              head->sample.linear_acceleration[1] +
-              tail.sample.linear_acceleration[1]),
+              head->sample.specific_force_g[1] +
+              tail.sample.specific_force_g[1]),
           0.5 * (
-              head->sample.linear_acceleration[2] +
-              tail.sample.linear_acceleration[2]);
+              head->sample.specific_force_g[2] +
+              tail.sample.specific_force_g[2]);
       average_acceleration =
           average_acceleration * kGravityMetresPerSecondSquared /
           mean_acceleration_.norm();
@@ -276,24 +276,24 @@ bool ImuProcessor::propagateAndUndistort(
 
     average_angular_velocity <<
         0.5 * (
-            head->sample.angular_velocity[0] +
-            tail.sample.angular_velocity[0]),
+            head->sample.angular_velocity_rad_per_second[0] +
+            tail.sample.angular_velocity_rad_per_second[0]),
         0.5 * (
-            head->sample.angular_velocity[1] +
-            tail.sample.angular_velocity[1]),
+            head->sample.angular_velocity_rad_per_second[1] +
+            tail.sample.angular_velocity_rad_per_second[1]),
         0.5 * (
-            head->sample.angular_velocity[2] +
-            tail.sample.angular_velocity[2]);
+            head->sample.angular_velocity_rad_per_second[2] +
+            tail.sample.angular_velocity_rad_per_second[2]);
     average_acceleration <<
         0.5 * (
-            head->sample.linear_acceleration[0] +
-            tail.sample.linear_acceleration[0]),
+            head->sample.specific_force_g[0] +
+            tail.sample.specific_force_g[0]),
         0.5 * (
-            head->sample.linear_acceleration[1] +
-            tail.sample.linear_acceleration[1]),
+            head->sample.specific_force_g[1] +
+            tail.sample.specific_force_g[1]),
         0.5 * (
-            head->sample.linear_acceleration[2] +
-            tail.sample.linear_acceleration[2]);
+            head->sample.specific_force_g[2] +
+            tail.sample.specific_force_g[2]);
 
     average_acceleration =
         average_acceleration * kGravityMetresPerSecondSquared /
