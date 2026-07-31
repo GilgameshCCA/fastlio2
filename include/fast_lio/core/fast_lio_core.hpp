@@ -87,7 +87,9 @@ enum class StartStatus {
 struct StartResult {
   // Disposition of this attempt.
   StartStatus status = StartStatus::kRejected;
-  // Lifecycle committed when the attempt returned.
+  // Lifecycle committed at this attempt's startup linearization point.
+  // Callbacks or stop() may advance current state before start() returns;
+  // use state() when a return-time snapshot is required.
   CoreLifecycle lifecycle = CoreLifecycle::kCreated;
   // Present only after a session identifier was committed.
   std::optional<std::uint64_t> session_id;

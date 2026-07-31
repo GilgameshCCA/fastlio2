@@ -284,6 +284,7 @@ if(NOT FAST_LIO_BUILD_ROS1)
 endif()
 
 if(FAST_LIO_BUILD_TESTS)
+  find_package(Python3 3.6 REQUIRED COMPONENTS Interpreter)
   find_program(FAST_LIO_SHA256SUM_EXECUTABLE sha256sum)
   if(NOT FAST_LIO_SHA256SUM_EXECUTABLE)
     message(FATAL_ERROR "sha256sum is required for fixture verification")
@@ -618,6 +619,16 @@ if(FAST_LIO_BUILD_TESTS)
     )
     add_test(NAME mapping_engine_test
       COMMAND mapping_engine_test
+    )
+    add_test(NAME fast_lio_phase4_reference_test
+      COMMAND
+        "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test/verify_phase4_reference.py"
+        --build-dir "${CMAKE_CURRENT_BINARY_DIR}"
+        --repetitions 1
+    )
+    set_tests_properties(fast_lio_phase4_reference_test PROPERTIES
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     )
     set_tests_properties(
       sensor_frontend_test

@@ -451,14 +451,14 @@ bool FastLioCore::Impl::processReadyMeasurement(
     lock.unlock();
     return false;
   }
-  if (session_transition_pending_.has_value()) {
-    lock.unlock();
-    return true;
-  }
   if (mapping_result.status ==
       MappingProcessStatus::kFault) {
     latchTerminalLocked(
         terminalReason(mapping_result.fault));
+    lock.unlock();
+    return true;
+  }
+  if (session_transition_pending_.has_value()) {
     lock.unlock();
     return true;
   }

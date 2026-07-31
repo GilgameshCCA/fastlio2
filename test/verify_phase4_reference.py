@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from typing import Dict, List, Tuple
 
 
 def sha256(path: Path) -> str:
@@ -28,9 +29,9 @@ def read_json(path: Path) -> dict:
     return value
 
 
-def read_sha_manifest(path: Path) -> dict[str, str]:
+def read_sha_manifest(path: Path) -> Dict[str, str]:
     """Parse a sha256sum-compatible manifest without accepting duplicate names."""
-    entries: dict[str, str] = {}
+    entries: Dict[str, str] = {}
     for line_number, line in enumerate(
             path.read_text(encoding="utf-8").splitlines(), 1):
         digest, separator, name = line.partition("  ")
@@ -116,7 +117,7 @@ def verify_event_matrix(manifest: dict, fixture: Path) -> None:
     event_path = fixture / "session_event_expected.tsv"
     with event_path.open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream, delimiter="\t"))
-    by_case: dict[str, list[dict[str, str]]] = {}
+    by_case: Dict[str, List[Dict[str, str]]] = {}
     for row in rows:
         if row["event"] not in expected_events:
             raise ValueError(f"{event_path}: unknown event {row['event']}")
@@ -142,7 +143,7 @@ def verify_event_matrix(manifest: dict, fixture: Path) -> None:
     if set(by_case) != required_cases:
         raise ValueError(f"{event_path}: case matrix is incomplete")
 
-    def signature(case: str) -> list[tuple[str, str, str, str, str]]:
+    def signature(case: str) -> List[Tuple[str, str, str, str, str]]:
         """Return fields that define one event sequence contract."""
         return [
             (
@@ -241,11 +242,12 @@ def replay_oracles(
             completed = subprocess.run(
                 [str(binary)],
                 cwd=repo / replay["working_directory"],
-                capture_output=True,
-                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                universal_newlines=True,
                 check=False,
             )
-            output = completed.stdout + completed.stderr
+            output = completed.stdout
             if completed.returncode != 0:
                 raise RuntimeError(
                     f"{binary.name} replay {repetition} failed:\n{output}")
