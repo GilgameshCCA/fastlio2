@@ -55,7 +55,13 @@ commit 唯一定位。三期验收时仓库没有真实 Mid-360 录包，因此�
 最新整改见[已归档三期匿名审查二次整改任务](重构文档/重构执行文档/归档/三期匿名审查二次整改任务.md)。
 第四期实现检查点为
 `02b55925a916c4fa01642702cfa9297003632bb2`；任务、验证、审查和归档证据
-见[四期重构任务](重构文档/重构执行文档/归档/四期重构任务.md)。
+见[四期重构任务](重构文档/重构执行文档/归档/四期重构任务.md)。匿名审查
+整改实现检查点为 `387125f7be58a3649f0c5735e1164e262e8a69e8`，当前判断、
+复现、修复和复验见
+[四期匿名审查整改任务](重构文档/重构执行文档/归档/四期匿名审查整改任务.md)；
+最终补充交付由主题为
+`milestone(phase4-review-fix): close anonymous review findings` 的里程碑
+commit 唯一定位。
 
 ## Related Works and Extended Application
 
@@ -213,10 +219,13 @@ cmake --build build/core --parallel
 cmake -E chdir build/core ctest --output-on-failure
 ```
 
-The no-ROS suite currently contains 12 tests, including public headers,
+The no-ROS suite currently contains 13 tests, including public headers,
 lifecycle/session/fault/concurrency behavior, the fixed result pool, numerical
 equivalence, long-run capacity, fixture hashes, and a source-tree-external
-installed consumer.
+installed consumer. The thirteenth test verifies the Phase 4 manifests and
+expected selectors, then replays every synchronous oracle once with the
+explicit Python 3 interpreter; the dedicated acceptance command keeps the
+three-repetition gate.
 
 The frontend policy defaults are C++ `SensorFrontendConfig` fields and do not
 add ROS parameters:
@@ -274,9 +283,14 @@ returns its slot, including after the core is destroyed. The core owns exactly
 increments `pool_exhausted_frame_results`, and never waits or expands the pool.
 Invalid construction configuration throws `std::invalid_argument`; a startup
 resource failure is returned as `StartStatus::kResourceFailure` while the
-instance remains retryable only if it is still Created. Invalid sensor values
-are returned as `InputStatus::kRejected`. A callback exception latches a
-terminal callback fault and no callback is retried.
+instance remains retryable only if it is still Created. The push boundary
+rejects non-finite IMU timestamps/payload values, a non-finite LiDAR frame
+timestamp, and intrinsically oversized LiDAR frames with
+`InputStatus::kRejected`. It does not scan every `Mid360Point::x/y/z` value;
+acceptance transfers ownership and confirms only the documented push-time
+checks. Point payload eligibility remains subject to preprocessing and
+downstream proofs, whose failure can later latch a terminal fault. A callback
+exception latches a terminal callback fault and no callback is retried.
 
 The complete source-tree-external example in
 [`test/install_consumer/`](test/install_consumer/) is built and run against an
