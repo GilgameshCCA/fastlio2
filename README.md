@@ -12,8 +12,11 @@ vendored 源码，恢复非阻塞统计/timing 契约，并按需生成完整输
 第二轮复审进一步把 mapping 测试宏隔离到 testable archive，生产和 ROS
 翻译单元统一使用无测试宏的类型定义，并恢复控制台 legacy pre-map 计时。
 固定回归覆盖消息输入至真实映射核心、完整 IEKF `x/P`、地图维护、当前
-协方差、ROS 结果转换和接口 guard。ROS 2 和最终稳定、可安装的
-`FastLioCore` 公开 API 尚未实现。
+协方差、ROS 结果转换和接口 guard。第四期已经新增稳定安装目标
+`fast_lio::core` 和 PIMPL `FastLioCore`：一个工作线程、冷启动估计
+session、四类控制事件、固定 `Q+2` 结果池、只读移动租约及按需点云产品
+均已实现并通过安装 consumer、数值组合、并发/生命周期、Sanitizer、
+ROS 1 和真实录包验证。ROS 1 仍使用同步内部入口；ROS 2 尚未实现。
 
 一期最后代码提交为
 `3ad1f98027316fd3a5b05f2bff11351b799d404e`，完整一期交付由 annotated tag
@@ -50,6 +53,9 @@ commit 唯一定位。三期验收时仓库没有真实 Mid-360 录包，因此�
 三期历史见[已归档三期重构任务](重构文档/重构执行文档/归档/三期重构任务.md)，
 第一轮整改见[已归档三期匿名审查整改任务](重构文档/重构执行文档/归档/三期匿名审查整改任务.md)，
 最新整改见[已归档三期匿名审查二次整改任务](重构文档/重构执行文档/归档/三期匿名审查二次整改任务.md)。
+第四期实现检查点为
+`02b55925a916c4fa01642702cfa9297003632bb2`；任务、验证、审查和归档证据
+见[四期重构任务](重构文档/重构执行文档/归档/四期重构任务.md)。
 
 ## Related Works and Extended Application
 
@@ -194,19 +200,23 @@ execute the following command to download the image and create the container.
 - In this example, we've shared the network of the host machine with the Docker container. Consequently, if users execute the ``` rostopic list ``` command, they will observe identical output whether they run it on the host machine or inside the Docker container."
 ### 2.2 Pure C++17 core build
 
-The preprocessing, frontend, internal IMU, and synchronous mapping targets can
-be configured, built and tested without ROS or Livox:
+The installed asynchronous runtime and its preprocessing, frontend, internal
+IMU, and synchronous mapping implementation can be configured, built and
+tested without ROS or Livox:
 
 ```bash
 cmake -S . -B build/core \
   -DFAST_LIO_BUILD_ROS1=OFF \
   -DBUILD_TESTING=ON \
   -DCMAKE_BUILD_TYPE=Release
-cmake --build build/core --target \
-  mid360_preprocessor_test sensor_frontend_test imu_processor_test \
-  mapping_engine_test
+cmake --build build/core --parallel
 cmake -E chdir build/core ctest --output-on-failure
 ```
+
+The no-ROS suite currently contains 12 tests, including public headers,
+lifecycle/session/fault/concurrency behavior, the fixed result pool, numerical
+equivalence, long-run capacity, fixture hashes, and a source-tree-external
+installed consumer.
 
 The frontend policy defaults are C++ `SensorFrontendConfig` fields and do not
 add ROS parameters:
@@ -234,7 +244,7 @@ next continuous legal sample starts a new frontend epoch and becomes its first
 sample. Rejections increment cumulative counters, while an epoch transition
 preserves configuration and all cumulative counters.
 
-To install the standalone input-core targets:
+To install the standalone runtime and compatible input components:
 
 ```bash
 cmake -S . -B build/core \
@@ -245,10 +255,40 @@ cmake -S . -B build/core \
 cmake --build build/core --target install
 ```
 
-Consumers can then use `find_package(fast_lio CONFIG REQUIRED)` and link
-`fast_lio::core_preprocess` or `fast_lio::core_frontend`. Neither installed
-target requires OpenMP; OpenMP remains a build-tree dependency of the internal
-IKFoM/IMU/mapping path and the ROS node. The current
+Consumers use only the installed package and public target:
+
+```cmake
+find_package(fast_lio CONFIG REQUIRED)
+add_executable(my_fast_lio_consumer main.cpp)
+target_link_libraries(my_fast_lio_consumer PRIVATE fast_lio::core)
+```
+
+`FastLioCore` is single-use: register both callbacks while Created, call
+`start()`, submit `Mid360Frame` and native-unit `ImuSample` values, then call
+`stop()`. Result and event callbacks run synchronously on the one core worker
+thread and must not block, throw, or re-enter lifecycle/input APIs. A consumer
+must move each `FrameResultLease` into its own bounded queue; when that queue is
+full, drop the oldest lease before inserting the newest. Releasing a lease
+returns its slot, including after the core is destroyed. The core owns exactly
+`Q+2` slots; if all are leased it drops only the current eligible result,
+increments `pool_exhausted_frame_results`, and never waits or expands the pool.
+Invalid construction configuration throws `std::invalid_argument`; a startup
+resource failure is returned as `StartStatus::kResourceFailure` while the
+instance remains retryable only if it is still Created. Invalid sensor values
+are returned as `InputStatus::kRejected`. A callback exception latches a
+terminal callback fault and no callback is retried.
+
+The complete source-tree-external example in
+[`test/install_consumer/`](test/install_consumer/) is built and run against an
+installation with both `BUILD_TESTING=ON` and `OFF`. It demonstrates
+configuration, callbacks, start/stop, native `g`/`rad/s` input, drop-oldest
+caller queues, events, multiple instances, concurrent start, terminal state,
+and lease release without including private headers.
+
+`fast_lio::core_preprocess` and `fast_lio::core_frontend` remain available for
+compatible low-level consumers. The public shared runtime hides the internal
+IKFoM, ikd-Tree, `MappingEngine`, test access, and ROS symbols while carrying
+their final link dependency closure. The current
 `core_frontend` implements raw LiDAR/IMU intake, finite-value validation,
 one-time deferred LiDAR preprocessing, fixed and automatic time correction,
 the three scan-end branches, exclusive measurement grouping, the four capacity
@@ -354,11 +394,17 @@ separate testable mapping archive whose translation units share that macro.
 ROS libraries, combination tests, and the node continue to use the production
 archive.
 
-The standalone no-ROS install does not install or export
-`fast_lio_core_imu`, either mapping archive, their internal headers, the ROS
-node, adapters, frontend coordinator, IKFoM, or ikd-Tree internals. Its
-consumers still receive only `fast_lio::core_preprocess` and
-`fast_lio::core_frontend`, without an OpenMP package dependency.
+The standalone no-ROS install exports `fast_lio::core`,
+`fast_lio::core_preprocess`, and `fast_lio::core_frontend`. It does not install
+or export `fast_lio_core_imu`, either mapping archive, their internal headers,
+the ROS node, adapters, frontend coordinator, IKFoM, ikd-Tree, or test access.
+ROS 1 still uses its synchronous internal `MappingEngine` regression path; it
+has not been migrated to this asynchronous callback API. ROS 2 and Phase 5 are
+not implemented. Sanitizer, Helgrind, deterministic long-run, and one
+no-ground-truth Mid-360 recording do not prove TSan data-race freedom,
+72-hour stability, cross-scene accuracy, or a process-wide memory bound. The
+current install consumer and ELF symbol scan validate this build's source and
+link contract; they do not establish cross-release binary ABI compatibility.
 
 ### 2.3 Temporary ROS 1 regression build
 

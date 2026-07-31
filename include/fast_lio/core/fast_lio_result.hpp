@@ -24,6 +24,9 @@ namespace core {
  *   through an internal control block.
  * - ControlEvent has exactly four alternatives and is delivered in generation
  *   order on the core worker thread, at most once per generated event.
+ * - The result callback transfers sole lease ownership. A consumer may move
+ *   that lease to another thread, but must serialize access to the same lease
+ *   and release it before retaining any raw point-view pointer.
  *
  * Example:
  *   void consume(FrameResultLease&& lease) {

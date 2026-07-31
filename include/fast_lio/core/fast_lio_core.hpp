@@ -29,9 +29,15 @@ class FastLioCoreTestAccess;
  * - pushLidar(), pushImu(), and notifyInputDiscontinuity() take only the short
  *   runtime-state lock. They do not wait for preprocessing, mapping, callbacks,
  *   output space, ROS, files, or additional sensor input.
+ * - Public sensor time is source-clock seconds; IMU values are Mid-360 native
+ *   specific force `g` and angular velocity `rad/s`. The core never detects
+ *   units, rotates them at this boundary, or converts specific force to SI.
  * - The worker serially owns every MappingEngine call. stop() cancels work not
  *   yet inside process(), waits for entered work and submitted callbacks, and
  *   joins the worker before returning Stopped.
+ * - Invalid construction configuration throws std::invalid_argument. Runtime
+ *   input errors return InputStatus, startup resource errors return StartStatus,
+ *   and callback exceptions latch one terminal callback fault without retry.
  *
  * Example:
  *   FastLioCore core(config);
@@ -213,7 +219,7 @@ class FAST_LIO_CORE_API FastLioCore {
   // Registers the sole control-event callback; succeeds only while Created.
   bool setEventCallback(EventCallback callback);
 
-  // Attempts the one startup transaction without waiting for input.
+  // Attempts the one startup transaction; resource failure is returned by value.
   StartResult start();
   // Permanently stops this instance and joins its worker; repeated calls succeed.
   void stop() noexcept;
