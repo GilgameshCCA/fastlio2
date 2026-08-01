@@ -1,7 +1,8 @@
 # FAST-LIO — Mid-360 重构分支
 
-当前生产输入只支持 Livox Mid-360 的
-`livox_ros_driver/CustomMsg`。一期已经提取不依赖 ROS、catkin 或 Livox
+当前生产输入只支持 Livox Mid-360：ROS 1 回归入口使用
+`livox_ros_driver/CustomMsg`，ROS 2 入口使用
+`livox_ros_driver2/msg/CustomMsg`。一期已经提取不依赖 ROS、catkin 或 Livox
 消息类型的 C++17 预处理核心，并保留 ROS 1 节点作为临时回归入口；二期
 建立了 ROS-independent 输入前端、扫描/IMU 分组、容量、epoch，以及
 ROS-free IMU 初始化、传播、去畸变和故障原子性契约。三期又建立了内部
@@ -16,7 +17,9 @@ vendored 源码，恢复非阻塞统计/timing 契约，并按需生成完整输
 `fast_lio::core` 和 PIMPL `FastLioCore`：一个工作线程、冷启动估计
 session、四类控制事件、固定 `Q+2` 结果池、只读移动租约及按需点云产品
 均已实现并通过安装 consumer、数值组合、并发/生命周期、Sanitizer、
-ROS 1 和真实录包验证。ROS 1 仍使用同步内部入口；ROS 2 尚未实现。
+ROS 1 和真实录包验证。第五期又新增独立 `fast_lio_ros2` ament consumer，
+完成有界结果交接、单输出线程、ROS/TF、Path/PCD/timing/log、launch 和
+RViz 2 的纵向闭环。ROS 1 仍使用同步内部入口并继续作为冻结回归。
 
 一期最后代码提交为
 `3ad1f98027316fd3a5b05f2bff11351b799d404e`，完整一期交付由 annotated tag
@@ -61,7 +64,14 @@ commit 唯一定位。三期验收时仓库没有真实 Mid-360 录包，因此�
 [四期匿名审查整改任务](重构文档/重构执行文档/归档/四期匿名审查整改任务.md)；
 最终补充交付由主题为
 `milestone(phase4-review-fix): close anonymous review findings` 的里程碑
-commit 唯一定位。
+commit 唯一定位。第五期实现检查点为
+`722940edfdea002a8f5ac4dc4b4998a098b17bb9`；完整任务、统一验收、
+V15a/V15b 和归档记录见
+[五期重构任务](重构文档/重构执行文档/归档/五期重构任务.md)，ROS 2 安装、
+运行、接口和内存边界见
+[fast_lio_ros2 使用与模块契约](ros2/fast_lio_ros2/README.md)。完整第五期
+交付由主题 `milestone(phase5): validate ROS 2 adapter vertical slice`
+的本地 Git 里程碑唯一定位。
 
 ## Related Works and Extended Application
 
@@ -150,6 +160,14 @@ Follow [livox_ros_driver Installation](https://github.com/Livox-SDK/livox_ros_dr
 *Remarks:*
 - The temporary ROS 1 regression node requires **livox_ros_driver** and its `CustomMsg`; the pure C++17 input-core build does not.
 - How to source? The easiest way is add the line ``` source $Livox_ros_driver_dir$/devel/setup.bash ``` to the end of file ``` ~/.bashrc ```, where ``` $Livox_ros_driver_dir$ ``` is the directory of the livox ros driver workspace (should be the ``` ws_livox ``` directory if you completely followed the livox official document).
+
+### 1.4 ROS 2 Humble and livox_ros_driver2
+
+The tested ROS 2 entry uses Humble, rclcpp 16.0.19,
+livox_ros_driver2 1.2.6, and Livox-SDK2 v1.3.1. Driver2 must be built and
+sourced before configuring `fast_lio_ros2`; its process and lifecycle remain
+outside this package. CycloneDDS 1.3.4 and Fast DDS 6.2.10 were both exercised,
+but other ROS 2 distributions and RMW versions are not claimed as tested.
 
 
 ## 2. Build
@@ -413,14 +431,56 @@ The standalone no-ROS install exports `fast_lio::core`,
 or export `fast_lio_core_imu`, either mapping archive, their internal headers,
 the ROS node, adapters, frontend coordinator, IKFoM, ikd-Tree, or test access.
 ROS 1 still uses its synchronous internal `MappingEngine` regression path; it
-has not been migrated to this asynchronous callback API. ROS 2 and Phase 5 are
-not implemented. Sanitizer, Helgrind, deterministic long-run, and one
+has not been migrated to this asynchronous callback API. The independent ROS 2
+adapter consumes the installed asynchronous core and does not replace or
+retire that ROS 1 path. Sanitizer, Helgrind, deterministic long-run, and one
 no-ground-truth Mid-360 recording do not prove TSan data-race freedom,
 72-hour stability, cross-scene accuracy, or a process-wide memory bound. The
 current install consumer and ELF symbol scan validate this build's source and
 link contract; they do not establish cross-release binary ABI compatibility.
 
-### 2.3 Temporary ROS 1 regression build
+### 2.3 ROS 2 adapter build
+
+The ROS 2 package is a separate ament consumer. First install the ROS-free
+core to an external prefix, then source ROS 2 Humble and a built
+`livox_ros_driver2` workspace before invoking colcon:
+
+```bash
+export FAST_LIO_CORE_PREFIX=<absolute-core-install-prefix>
+cmake -S . -B build/core \
+  -DFAST_LIO_BUILD_ROS1=OFF \
+  -DBUILD_TESTING=ON \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX="${FAST_LIO_CORE_PREFIX}"
+cmake --build build/core --parallel
+ctest --test-dir build/core --output-on-failure
+cmake --install build/core
+
+source <ros2-humble-setup>/setup.bash
+source <livox-driver2-workspace>/install/setup.bash
+colcon build \
+  --base-paths ros2 \
+  --packages-select fast_lio_ros2 \
+  --build-base build/ros2 \
+  --install-base install/ros2 \
+  --cmake-args \
+    -DBUILD_TESTING=ON \
+    -DCMAKE_BUILD_TYPE=Release \
+    "-Dfast_lio_DIR=${FAST_LIO_CORE_PREFIX}/lib/cmake/fast_lio"
+colcon test \
+  --build-base build/ros2 \
+  --install-base install/ros2 \
+  --packages-select fast_lio_ros2
+colcon test-result --test-result-base build/ros2 --verbose
+```
+
+The package rejects a core prefix or public include path inside the FAST-LIO
+source tree. Its graph, 32 parameters, QoS, bounded queue/fault behavior,
+Path/PCD/log policy, installed resources, tested versions, and evidence limits
+are documented in the
+[ROS 2 package contract](ros2/fast_lio_ros2/README.md).
+
+### 2.4 Temporary ROS 1 regression build
 
 Clone the repository and build the current ROS 1 regression node with catkin:
 
@@ -462,7 +522,26 @@ protected point-cloud conversions and both binary PCD writers. It is
 deliberately strict source/build checking, not a compiler AST or
 runtime-equivalence test.
 
-## 3. Run the Mid-360 ROS 1 regression entry
+## 3. Run the Mid-360 ROS 2 entry
+
+Start Driver2 outside this package so that `/livox/lidar` carries
+`livox_ros_driver2/msg/CustomMsg` and `/livox/imu` carries
+`sensor_msgs/msg/Imu`. Then use only installed environments and resources:
+
+```bash
+source <ros2-humble-setup>/setup.bash
+source <livox-driver2-workspace>/install/setup.bash
+source <fast-lio-ros2-workspace>/install/ros2/setup.bash
+ros2 launch fast_lio_ros2 mapping_mid360.launch.py rviz:=true
+```
+
+Use `rviz:=false` for the node alone. Output defaults to
+`$ROS_HOME/fast_lio`, or `<current-working-directory>/fast_lio` when
+`ROS_HOME` is unset. ROS 2 rejects `pcd_save/interval=-1`; its default is 50
+and its accepted range is `[1,100]`. Full usage and fault/memory boundaries are
+in the [package README](ros2/fast_lio_ros2/README.md#队列故障与内存边界).
+
+## 4. Run the Mid-360 ROS 1 regression entry
 
 The current node accepts only `livox_ros_driver/CustomMsg`. Configure the
 Mid-360 LiDAR/IMU topics, extrinsics and synchronization settings in
@@ -486,7 +565,7 @@ Run without RViz when only the node is required:
 roslaunch fast_lio mapping_mid360.launch rviz:=false
 ```
 
-### 3.1 PCD file save
+### 4.1 PCD file save
 
 Set `pcd_save/pcd_save_en` in `config/mid360.yaml` to `true`. All scans in the
 global frame are accumulated and written under `<output-root>/PCD/` when the
@@ -514,14 +593,16 @@ Long runs can consume substantial memory when the interval is `-1`.
     5 is intensity
 ```
 
-## 4. Validation data
+## 5. Validation data
 
 This working tree contains a user-provided ROS 2 Mid-360 recording under
-`mid360/20260708_175258/px4_topics/`. On 2026-07-30 it completed an independent
-87.54-second, real-time end-to-end replay through the current ROS 1 production
-node: 870 normal mapping/Odometry outputs were produced without algorithm
-errors, and all 2,619,100 saved PCD points were finite. The detailed method,
-hashes, timing, map review, and evidence limits are recorded in
+`mid360/20260708_175258/px4_topics/`. On 2026-08-01 it completed an independent
+87.54-second, 1.0× replay through the installed ROS 2 production node: all
+874 LiDAR frames and 17479 IMU samples were accepted, producing 871 Odometry,
+871 registered clouds, 871 body clouds, and 18 PCD segments with 2620696
+finite points. State, trajectory, covariance, and cloud payloads matched the
+frozen reference. The earlier ROS 1 replay method, hashes, timing, map review,
+and evidence limits are recorded in
 [the archived Mid-360 real-recording validation](重构文档/重构执行文档/归档/Mid-360真实录包验证.md).
 The large recording is not an automated fixture and may not be present in a
 fresh clone.
@@ -536,7 +617,7 @@ no-input startup/shutdown tests. Neither these deterministic checks nor the
 single real recording establish quantitative real-world localization accuracy
 or long-duration stability.
 
-## 5. Upstream historical UAV demonstration
+## 6. Upstream historical UAV demonstration
 
 The following upstream demonstration used a Livox Avia. It is retained as
 project history and does not indicate that this refactored branch accepts Avia
@@ -550,6 +631,6 @@ The main structure of this UAV is 3d printed (Aluminum or PLA), the .stl file wi
     <img src="doc/uav_system.png" width=57% >
 </div>
 
-## 6.Acknowledgments
+## 7. Acknowledgments
 
 Thanks for LOAM(J. Zhang and S. Singh. LOAM: Lidar Odometry and Mapping in Real-time), [Livox_Mapping](https://github.com/Livox-SDK/livox_mapping), [LINS](https://github.com/ChaoqinRobotics/LINS---LiDAR-inertial-SLAM) and [Loam_Livox](https://github.com/hku-mars/loam_livox).

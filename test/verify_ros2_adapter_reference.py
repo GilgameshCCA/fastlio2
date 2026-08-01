@@ -17,6 +17,10 @@ from pathlib import Path
 REPOSITORY = Path(__file__).resolve().parents[1]
 REFERENCE_DIRECTORY = REPOSITORY / "test/data/ros2_adapter"
 SHA256SUMS = REFERENCE_DIRECTORY / "SHA256SUMS"
+TASK_DOCUMENT_PATHS = (
+    REPOSITORY / "重构文档/重构执行文档/五期重构任务.md",
+    REPOSITORY / "重构文档/重构执行文档/归档/五期重构任务.md",
+)
 REFERENCE_FILES = {
     "test/data/ros2_adapter/logging_manifest.json",
     "test/data/ros2_adapter/ros1_migration_inventory.json",
@@ -99,6 +103,14 @@ def load_json(name):
 def file_sha256(path):
     """Return the lowercase SHA-256 of one repository file."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def load_task_document():
+    """Load the unique Phase 5 task document before or after archiving."""
+    existing = [path for path in TASK_DOCUMENT_PATHS if path.is_file()]
+    require(len(existing) == 1,
+            "Phase 5 task document must exist at exactly one valid path")
+    return existing[0].read_text(encoding="utf-8")
 
 
 def verify_evolved_source(relative):
@@ -305,9 +317,7 @@ def verify_graph(interface):
             "catkin" in dependencies["forbidden"] and
             "rosidl_default_generators" in dependencies["forbidden"],
             "independent package dependency boundary differs")
-    task_document = (REPOSITORY /
-                     "重构文档/重构执行文档/五期重构任务.md").read_text(
-                         encoding="utf-8")
+    task_document = load_task_document()
     decisions = {decision for difference in interface["allowed_differences"]
                  for decision in difference["decisions"]}
     for decision in decisions:
