@@ -69,9 +69,13 @@ commit 唯一定位。第五期实现检查点为
 V15a/V15b 和归档记录见
 [五期重构任务](重构文档/重构执行文档/归档/五期重构任务.md)，ROS 2 安装、
 运行、接口和内存边界见
-[fast_lio_ros2 使用与模块契约](ros2/fast_lio_ros2/README.md)。完整第五期
-交付由主题 `milestone(phase5): validate ROS 2 adapter vertical slice`
-的本地 Git 里程碑唯一定位。
+[fast_lio_ros2 使用与模块契约](ros2/fast_lio_ros2/README.md)。匿名审查整改
+关闭了输出故障无法自动退出、非法配置截断旧日志和许可证元数据冲突，并在
+复审后完成并行测试隔离及不可达诊断删除；判断、修复和复验见
+[五期匿名审查整改任务](重构文档/重构执行文档/归档/五期匿名审查整改任务.md)。
+整改完整交付由主题
+`milestone(phase5-review-fix): archive anonymous review remediation` 的本地
+Git 里程碑唯一定位。
 
 ## Related Works and Extended Application
 

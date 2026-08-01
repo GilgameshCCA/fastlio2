@@ -5,7 +5,8 @@ Livox Mid-360 和 IMU 消息转换为公开核心值类型，在容量固定的�
 交接 move-only 结果，再由唯一输出线程完成 ROS/TF、Path、PCD、状态文件和
 日志输出。它不包含状态估计、同步、IMU、地图或 ikd-Tree 算法。
 
-本包只安装可执行文件和 config/launch/RViz 资源，不安装 C++ 适配库 API。
+本包只安装可执行文件、config/launch/RViz 资源和根 `LICENSE`，不安装 C++
+适配库 API。package manifest、安装许可证和仓库根许可证均为 GPLv2。
 其他模块只能通过 ROS graph、参数和已安装资源使用它；不得 include `src/`
 下的内部头或直接修改 output channel、runtime output、logger 的内部状态。
 
@@ -65,6 +66,9 @@ colcon test-result --test-result-base build/ros2 --verbose
 配置会拒绝位于 FAST-LIO 源码树内的核心前缀或公开 include 路径。正常依赖
 只能是安装生成的 `fast_lioConfig.cmake` 和目标 `fast_lio::core`；不得用
 `add_subdirectory()`、相对源码 include、内部 archive 或测试接缝绕过它。
+`builtin_interfaces` 等直接 ROS 依赖由 manifest 和 ament 显式声明；
+`fast_lio` 本身是仓库外安装的纯 CMake package，不机械声明为 ament/rosdep
+包。跨机器或移动核心安装前缀的可重定位部署契约尚未建立，若需要应单独验证。
 
 ### 启动
 
@@ -85,9 +89,12 @@ ros2 launch fast_lio_ros2 mapping_mid360.launch.py rviz:=true
 ros2 launch fast_lio_ros2 gdb_debug_example.launch.py
 ```
 
-SIGINT、外部 ROS context shutdown 和 node 主动停止均走同一受控关闭路径。
-停止只保证待 drain 工作单元数有界，不保证不可取消的 DDS publish 或文件
-调用具有硬墙钟上限。
+SIGINT、外部 ROS context shutdown 和 node 主动停止均走受控关闭路径。
+output worker 因核心 TerminalFault、adapter/队列 fault 或 ROS/TF/文件/日志
+sink 故障而非成功终止时，会先发布 terminal snapshot，再一次性通知 node
+关闭输入和自身 context；`spin()` 无需 SIGINT 即可返回，进程返回非零。
+输出线程不直接调用 node `stop()`，避免 self-join。停止只保证待 drain 工作
+单元数有界，不保证不可取消的 DDS publish 或文件调用具有硬墙钟上限。
 
 ## 接口契约
 
@@ -111,8 +118,9 @@ SIGINT、外部 ROS context shutdown 和 node 主动停止均走同一受控关�
   为 50，合法范围为 `[1, 100]`；ROS 1 的 `-1` 无界累积在 ROS 2 中被拒绝。
 
 整数和浮点参数先使用 ROS 2 INTEGER/DOUBLE，再检查目标 C++ 类型范围；
-数组维数、有限性和算法约束在构造前校验。算法和输出参数不支持运行期
-更新，parameter callback 会拒绝此类修改。
+数组维数、有限性和算法约束在构造前校验。核心配置成功构造后才创建运行
+文件和 ROS publisher，因此非法核心配置不会截断上一轮日志。算法和输出
+参数不支持运行期更新，parameter callback 会拒绝此类修改。
 
 ### Topic、frame 与 QoS
 
@@ -133,9 +141,10 @@ lifespan 为默认无限值。
 `/path` 的 header stamp 固定为 node 启动时间；每个 pose 使用对应 LiDAR end
 时间。Odometry 使用当前 post-update state 和当前帧 covariance，twist 为零。
 输入 adapter 保留 Mid-360 点顺序、米、offset nanoseconds，以及 IMU 原生
-specific force `g` 和 `rad/s`；不旋转或换算单位。两个目标 RMW 的强制慢
-订阅只能观察到端到端 delivery gap，无法归因 DDS message-lost，因此两个
-输入的 DDS loss 均报告 `unknown`，不能从计数差推断 DDS 丢失数。
+specific force `g` 和 `rad/s`；不旋转或换算单位。两个目标 RMW 的验收工具
+可从发布/接收计数计算端到端 delivery gap，但生产节点没有对应诊断字段，
+也无法把 gap 归因 DDS message-lost。因此两个输入的 DDS loss 均报告
+`unknown`，不能从计数差推断 DDS 丢失数。
 
 ### Launch 与 RViz
 
@@ -152,7 +161,8 @@ specific force `g` 和 `rad/s`；不旋转或换算单位。两个目标 RMW 的
   TF、Path、PCD、状态/timing 和运行统计。
 - 控制事件 FIFO 容量为 8，producer fault 为单槽。结果、事件和 producer
   fault 在同一 channel 锁内取得单调 `delivery_sequence`；输出线程总是先
-  消费最小有序项，只在没有有序候选时合并一次输入诊断。
+  消费最小有序项，只在没有有序候选时合并一次真实 LiDAR/IMU 输入计数。
+  channel 不保留没有生产数据源的 discontinuity 或 delivery-gap 状态。
 - 结果输出固定为 11 个 sink：Odometry、TF、registered cloud、body cloud、
   Path、PCD、pre-state、post-state、position、timing、frame log。首个失败
   会锁存主/次原因、完成/失败/跳过 mask 和可能外部副作用，关闭入口并释放
@@ -164,10 +174,12 @@ specific force `g` 和 `rad/s`；不旋转或换算单位。两个目标 RMW 的
 - `Log/mat_pre.txt` 始终按保留结果流式写；启用
   `runtime_pos_log_enable` 后另写 `mat_out.txt`、`pos_log.txt` 和
   `fast_lio_time_log.csv`。`dbg.txt` 保持有限空文件，旧 `imu.txt` 不创建。
-  运行日志只保留固定计数、限频状态和最新诊断，不保存进程全历史。
+  运行日志契约包含 29 个可达 reason，只保留固定计数、限频状态和最新诊断，
+  不保存进程全历史。
 - `common/output_directory` 非空时解析为绝对输出根；为空时优先使用
   `$ROS_HOME/fast_lio`，否则使用 `<current-working-directory>/fast_lio`。
-  `Log/` 与 `PCD/` 在该根下创建，打开、写入或 final flush 失败均受控终止。
+  `Log/` 与 `PCD/` 在该根下创建，打开、写入或 final flush 失败均在 terminal
+  snapshot 后关闭节点 context，并使进程非零退出。
 
 这些上界只覆盖适配层自己拥有的结果/事件队列、Path、单个 PCD 段和
 流式状态。它们不覆盖核心地图与 ikd-Tree、DDS/Driver2 缓冲、第三方库、
@@ -179,14 +191,14 @@ specific force `g` 和 `rad/s`；不旋转或换算单位。两个目标 RMW 的
 | ---- | ---------------- | ---------------- |
 | `parameter_config` | node 构造期声明、读取、校验 32 项参数并生成核心/输出配置 | 运行期动态重配置；把 ROS 参数状态传入核心 |
 | `mid360_message_adapter`、`imu_message_adapter` | 无状态纯转换；闭合 outcome；失败时目标不变 | 核心调用、同步、单位转换、轴旋转、日志、I/O |
-| `output_channel` | 同一锁拥有有界队列、序号、诊断代际、终止快照 | 由 sink 或输入 callback 直接改内部状态；锁内调用外部 sink |
-| `output_worker` | 唯一线程选择来源、提交水位并执行故障截断 | 乱序消费、失败后重试/继续、从其他线程调用 sink |
+| `output_channel` | 同一锁拥有有界队列、序号、真实输入计数、诊断代际和终止快照 | 由 sink 或输入 callback 直接改内部状态；锁内调用外部 sink；保存无生产来源的 gap/discontinuity |
+| `output_worker` | 唯一线程选择来源、提交水位、执行故障截断，并在 snapshot 后发出一次 completion | 乱序消费、失败后重试/继续、从其他线程调用 sink、直接停止并 join 自身 |
 | `result_adapter` | 在 sink bit 0 前准备 ROS 消息和文件行，无外部副作用 | publish、写文件、保留结果视图或修改队列 |
 | `ros_output_publisher` | 只在输出线程发布已准备消息和 TF | 消息转换、Path/PCD/日志、从核心或输入 callback 发布 |
 | `runtime_output` | 独占 Path、PCD 段和状态/timing 文件状态 | ROS publish、日志策略、访问核心或 output channel 内部状态 |
 | `runtime_logger` | 独占稳定 reason/level/throttle/session 计数 | 递归记录 log-sink failure；修改运行输出或核心 |
 | `production_output_sink` | 按冻结顺序组合窄 publisher/output/logger 接口 | 绕过 output worker、改变 sink 顺序或隐藏部分副作用 |
-| `fast_lio_node` | 组装核心、channel、worker、ROS 实体和生命周期 | 拥有算法状态；在 callback 做转换后的重工作或等待；管理 Driver2 |
+| `fast_lio_node` | 先校验核心配置，再组装运行输出、ROS 实体、channel、worker 和生命周期；worker 故障时关闭输入及自身 context | 拥有算法状态；配置失败前创建输出副作用；在 callback 做转换后的重工作或等待；管理 Driver2 |
 
 源码中的每个函数/方法注释说明其作用和关键接口；模块级注释集中说明线程、
 单位、生命周期、错误语义和禁止跨模块调用。修改职责时必须同步更新这些
