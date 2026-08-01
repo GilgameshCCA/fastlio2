@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "runtime_output.hpp"
+#include "output_channel_test_access.hpp"
 #include "output_worker_test_support.hpp"
 
 namespace {
@@ -38,6 +39,7 @@ using fast_lio::ros2::RuntimeOutputStatus;
 using fast_lio::ros2::TerminationKind;
 using fast_lio::ros2::allRuntimeLogDescriptors;
 using fast_lio::ros2::emitConstructionLog;
+using fast_lio::ros2::test::OutputChannelTestAccess;
 using fast_lio::ros2::test::RecordingLogSink;
 using fast_lio::ros2::test::RuntimeLoggingWorkerSink;
 using fast_lio::ros2::test::kOutputWorkerTestTimeout;
@@ -396,7 +398,7 @@ TEST(RuntimeLoggerWorkerTest, DiagnosticLogFailurePreservesAcceptedFault) {
   OutputWorker worker(channel, sink);
   ASSERT_TRUE(worker.start());
   ASSERT_TRUE(log_sink.waitForAttempts(1U));
-  ASSERT_TRUE(channel->addLidarDeliveryGap(2U));
+  ASSERT_TRUE(OutputChannelTestAccess::addLidarDeliveryGap(*channel, 2U));
   ASSERT_TRUE(channel->enqueueEvent(
       TerminalFault{8U, TerminalFaultReason::kInternalInvariant}));
   log_sink.releaseFailure();

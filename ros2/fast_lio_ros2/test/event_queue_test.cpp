@@ -1,4 +1,5 @@
 #include "output_channel.hpp"
+#include "output_channel_test_access.hpp"
 
 #include <gtest/gtest.h>
 
@@ -28,6 +29,7 @@ using fast_lio::ros2::AdapterFaultSource;
 using fast_lio::ros2::OutputChannel;
 using fast_lio::ros2::QueuedAdapterFault;
 using fast_lio::ros2::QueuedControlEvent;
+using fast_lio::ros2::test::OutputChannelTestAccess;
 
 /** One reusable condition-variable gate for deterministic thread release. */
 class StartGate {
@@ -80,7 +82,7 @@ TEST(EventQueueTest, RetainsAllFourEventAlternativesInFifoOrder) {
   EXPECT_FALSE(snapshot.input_closed);
 
   for (std::size_t index = 0; index < events.size(); ++index) {
-    auto item = channel.tryPopNextOrdered();
+    auto item = OutputChannelTestAccess::tryPopNextOrdered(channel);
     ASSERT_TRUE(item.has_value());
     ASSERT_TRUE(std::holds_alternative<QueuedControlEvent>(*item));
     const auto& queued = std::get<QueuedControlEvent>(*item);
@@ -107,7 +109,7 @@ TEST(EventQueueTest, RetainsAllFourEventAlternativesInFifoOrder) {
       EXPECT_EQ(terminal.reason, TerminalFaultReason::kMapCommit);
     }
   }
-  EXPECT_FALSE(channel.tryPopNextOrdered().has_value());
+  EXPECT_FALSE(OutputChannelTestAccess::tryPopNextOrdered(channel).has_value());
 }
 
 // Verifies a stalled full FIFO preserves eight events and latches one fault.
@@ -140,18 +142,18 @@ TEST(EventQueueTest, NinthEventLatchesFirstFaultAndClosesAllInputs) {
   EXPECT_EQ(fault.secondary_count, 0U);
 
   for (std::uint64_t sequence = 1; sequence <= 8U; ++sequence) {
-    auto item = channel.tryPopNextOrdered();
+    auto item = OutputChannelTestAccess::tryPopNextOrdered(channel);
     ASSERT_TRUE(item.has_value());
     ASSERT_TRUE(std::holds_alternative<QueuedControlEvent>(*item));
     EXPECT_EQ(
         std::get<QueuedControlEvent>(*item).delivery_sequence, sequence);
   }
-  auto terminal = channel.tryPopNextOrdered();
+  auto terminal = OutputChannelTestAccess::tryPopNextOrdered(channel);
   ASSERT_TRUE(terminal.has_value());
   ASSERT_TRUE(std::holds_alternative<QueuedAdapterFault>(*terminal));
   EXPECT_EQ(
       std::get<QueuedAdapterFault>(*terminal).delivery_sequence, 9U);
-  EXPECT_FALSE(channel.tryPopNextOrdered().has_value());
+  EXPECT_FALSE(OutputChannelTestAccess::tryPopNextOrdered(channel).has_value());
 }
 
 // Verifies a core TerminalFault and producer fault obey one global order.
@@ -163,8 +165,8 @@ TEST(EventQueueTest, OrdersTerminalAndAdapterFaultByDetectionSequence) {
       AdapterFaultReason::kAdapterFault,
       AdapterFaultSource::kResultCallback));
 
-  auto first = terminal_first.tryPopNextOrdered();
-  auto second = terminal_first.tryPopNextOrdered();
+  auto first = OutputChannelTestAccess::tryPopNextOrdered(terminal_first);
+  auto second = OutputChannelTestAccess::tryPopNextOrdered(terminal_first);
   ASSERT_TRUE(first.has_value());
   ASSERT_TRUE(second.has_value());
   ASSERT_TRUE(std::holds_alternative<QueuedControlEvent>(*first));

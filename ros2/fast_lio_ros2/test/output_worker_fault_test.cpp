@@ -63,6 +63,33 @@ TEST(OutputWorkerFaultTest, ResultFailureAnchorsSourceSequenceAndMasks) {
   EXPECT_FALSE(terminal.success);
 }
 
+// Verifies a consumer fault is published before one completion callback.
+TEST(OutputWorkerFaultTest, PublishesConsumerFaultBeforeCompletionCallback) {
+  auto channel = std::make_shared<OutputChannel>();
+  ASSERT_TRUE(channel->enqueueResult(takePublicLease()));
+  auto sink = std::make_shared<ScriptedSink>();
+  sink->failResultAt(ResultSink::kPcdAppendOrSegmentWriteCommit);
+  std::size_t callback_count = 0;
+  fast_lio::ros2::TerminalSnapshot observed;
+  OutputWorker worker(
+      channel,
+      sink,
+      [&callback_count, &observed](
+          const fast_lio::ros2::TerminalSnapshot& terminal) {
+        ++callback_count;
+        observed = terminal;
+      });
+  ASSERT_TRUE(worker.start());
+  ASSERT_TRUE(worker.waitUntilFinished(kTimeoutMilliseconds));
+  worker.join();
+
+  EXPECT_EQ(callback_count, 1U);
+  EXPECT_TRUE(observed.finished);
+  EXPECT_FALSE(observed.success);
+  ASSERT_TRUE(observed.primary_cause.has_value());
+  EXPECT_EQ(observed.primary_cause->kind, TerminationKind::kConsumerFault);
+}
+
 // Verifies conversion failure has no sink bit or claimed external side effect.
 TEST(OutputWorkerFaultTest, ResultConversionFailureSkipsBeforeBitZero) {
   auto channel = std::make_shared<OutputChannel>();

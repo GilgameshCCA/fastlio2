@@ -15,7 +15,7 @@
     },
     {
       "path": "test/verify_ros1_interface_manifest.py",
-      "sha256": "265de2fcdc217371fbd4ce3d48eb3858906e2a658afc1e8105003df3b7975af4",
+      "sha256": "d73c9beda377dd68b6da8b6dbfda3a9e37196ce7d5773ab8636f048725337721",
       "role": "current production guard and deliberate post-manifest decisions"
     },
     {
@@ -85,7 +85,7 @@
     },
     {
       "path": "package.xml",
-      "sha256": "383a13562f8d8ea4f450c5fa53a2db2b639b123c589f767510fa4c4bf7a6d029",
+      "sha256": "b4926dbbbb64ed147340226ca645ffef98afc20bee9d81242ec4c34bd55ad9b8",
       "role": "ROS 1 package metadata"
     },
     {

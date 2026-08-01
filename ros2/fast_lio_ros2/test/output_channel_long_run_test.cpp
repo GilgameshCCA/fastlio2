@@ -1,5 +1,6 @@
 #include "fast_lio_node.hpp"
 #include "output_channel_long_run_test_support.hpp"
+#include "output_channel_test_access.hpp"
 #include "output_worker_test_support.hpp"
 
 #include <gtest/gtest.h>
@@ -29,6 +30,7 @@ using fast_lio::ros2::OutputChannel;
 using fast_lio::ros2::OutputWorker;
 using fast_lio::ros2::QueuedControlEvent;
 using fast_lio::ros2::ResultSink;
+using fast_lio::ros2::test::OutputChannelTestAccess;
 using fast_lio::ros2::test::ScriptedSink;
 using fast_lio::ros2::test::drivePublicResults;
 using fast_lio::ros2::test::kFreshNodeCycles;
@@ -156,7 +158,7 @@ TEST(OutputChannelLongRunTest, RepeatedSessionBatchesReuseFixedEventFifo) {
     }
     EXPECT_EQ(channel.eventSnapshot().size, OutputChannel::kEventCapacity);
     for (std::size_t index = 0; index < OutputChannel::kEventCapacity; ++index) {
-      auto item = channel.tryPopNextOrdered();
+      auto item = OutputChannelTestAccess::tryPopNextOrdered(channel);
       ASSERT_TRUE(item.has_value());
       ASSERT_TRUE(std::holds_alternative<QueuedControlEvent>(*item));
       EXPECT_EQ(

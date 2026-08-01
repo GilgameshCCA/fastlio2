@@ -81,6 +81,14 @@ void FastLioNode::initialize(CoreStartFunction start_core) {
   }
 
   log_sink_ = std::make_shared<RclcppRuntimeLogSink>(get_logger());
+  try {
+    core_ = std::make_unique<core::FastLioCore>(config_.core);
+  } catch (...) {
+    emitConstructionLog(
+        *log_sink_, ConstructionLogFailure::kConfigurationInvalid);
+    throw;
+  }
+
   RuntimeOutputStatus runtime_status =
       RuntimeOutputStatus::kInvalidConfiguration;
   std::unique_ptr<RuntimeOutput> runtime_output = RuntimeOutput::create(
@@ -97,13 +105,6 @@ void FastLioNode::initialize(CoreStartFunction start_core) {
   shutdown_latch_ = std::make_shared<ShutdownLatch>();
   output_channel_ = std::make_shared<OutputChannel>();
   publisher_ = makeRosOutputPublisher(*this, shutdown_latch_);
-  try {
-    core_ = std::make_unique<core::FastLioCore>(config_.core);
-  } catch (...) {
-    emitConstructionLog(
-        *log_sink_, ConstructionLogFailure::kConfigurationInvalid);
-    throw;
-  }
   if (!registerOutputChannelCallbacks(*core_, output_channel_)) {
     emitConstructionLog(
         *log_sink_, ConstructionLogFailure::kCoreStartFailed);
@@ -118,7 +119,11 @@ void FastLioNode::initialize(CoreStartFunction start_core) {
       *core_,
       output_channel_);
   output_worker_ = std::make_unique<OutputWorker>(
-      output_channel_, output_sink_);
+      output_channel_,
+      output_sink_,
+      [this](const TerminalSnapshot& terminal) {
+        handleOutputCompletion(terminal);
+      });
   if (!start_core ||
       start_core(*core_).status != core::StartStatus::kSuccess) {
     emitConstructionLog(
@@ -151,6 +156,24 @@ void FastLioNode::initialize(CoreStartFunction start_core) {
   } catch (...) {
     rollbackConstruction();
     throw;
+  }
+}
+
+// Stops input and wakes spin after one non-successful output completion.
+void FastLioNode::handleOutputCompletion(
+    const TerminalSnapshot& terminal) noexcept {
+  if (terminal.success || !shutdown_latch_) {
+    return;
+  }
+  shutdown_latch_->requestNodeShutdown();
+  accepting_input_.store(false, std::memory_order_release);
+  try {
+    const auto context = get_node_base_interface()->get_context();
+    if (context && context->is_valid()) {
+      context->shutdown("FAST-LIO output terminated with a fault");
+    }
+  } catch (...) {
+    // The immutable terminal snapshot remains the process failure source.
   }
 }
 

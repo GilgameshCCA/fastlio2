@@ -1,4 +1,5 @@
 #include "output_channel.hpp"
+#include "output_channel_test_access.hpp"
 
 #include <gtest/gtest.h>
 
@@ -27,6 +28,7 @@ using fast_lio::ros2::Mid360ConversionStatus;
 using fast_lio::ros2::OrderedChannelItem;
 using fast_lio::ros2::OutputChannel;
 using fast_lio::ros2::QueuedControlEvent;
+using fast_lio::ros2::test::OutputChannelTestAccess;
 
 constexpr auto kTestTimeout = std::chrono::seconds(10);
 
@@ -39,19 +41,19 @@ std::size_t indexOf(Status status) {
 // Verifies latest-reason overwrite and dirty generations are one fixed slot.
 TEST(OutputChannelDiagnosticsTest, MergesLatestReasonWithoutLosingGeneration) {
   OutputChannel channel;
-  const auto initial = channel.tryTakeDiagnostics();
+  const auto initial = OutputChannelTestAccess::tryTakeDiagnostics(channel);
   ASSERT_TRUE(initial.has_value());
   EXPECT_EQ(initial->snapshot_generation, 1U);
   EXPECT_FALSE(initial->pending_reason.has_value());
   EXPECT_EQ(initial->lidar_dds_loss, DdsLossEvidence::kUnknown);
   EXPECT_EQ(initial->imu_dds_loss, DdsLossEvidence::kUnknown);
-  EXPECT_FALSE(channel.tryTakeDiagnostics().has_value());
+  EXPECT_FALSE(OutputChannelTestAccess::tryTakeDiagnostics(channel).has_value());
 
   ASSERT_TRUE(channel.updateLidarDiagnostics(
       Mid360ConversionStatus::kPointCountMismatch, std::nullopt));
   ASSERT_TRUE(channel.updateImuDiagnostics(
       ImuConversionStatus::kNonFiniteSpecificForce, std::nullopt));
-  const auto merged = channel.tryTakeDiagnostics();
+  const auto merged = OutputChannelTestAccess::tryTakeDiagnostics(channel);
   ASSERT_TRUE(merged.has_value());
   EXPECT_EQ(merged->snapshot_generation, 3U);
   ASSERT_TRUE(merged->pending_reason.has_value());
@@ -71,7 +73,7 @@ TEST(OutputChannelDiagnosticsTest, MergesLatestReasonWithoutLosingGeneration) {
   ASSERT_TRUE(channel.updateLidarDiagnostics(
       Mid360ConversionStatus::kAccepted,
       InputStatus::kTransitioning));
-  const auto next = channel.tryTakeDiagnostics();
+  const auto next = OutputChannelTestAccess::tryTakeDiagnostics(channel);
   ASSERT_TRUE(next.has_value());
   EXPECT_EQ(next->snapshot_generation, 4U);
   ASSERT_TRUE(next->pending_reason.has_value());
@@ -84,7 +86,7 @@ TEST(OutputChannelDiagnosticsTest, MergesLatestReasonWithoutLosingGeneration) {
 // Verifies each frozen core status has an independent bounded counter group.
 TEST(OutputChannelDiagnosticsTest, CountsAllCoreInputStatusGroups) {
   OutputChannel channel;
-  ASSERT_TRUE(channel.tryTakeDiagnostics().has_value());
+  ASSERT_TRUE(OutputChannelTestAccess::tryTakeDiagnostics(channel).has_value());
   const std::array<InputStatus, 6> statuses = {
       InputStatus::kAccepted,
       InputStatus::kRejected,
@@ -98,10 +100,11 @@ TEST(OutputChannelDiagnosticsTest, CountsAllCoreInputStatusGroups) {
         Mid360ConversionStatus::kAccepted, status));
     ASSERT_TRUE(channel.updateImuDiagnostics(
         ImuConversionStatus::kAccepted, status));
-    ASSERT_TRUE(channel.updateDiscontinuityDiagnostics(status));
+    ASSERT_TRUE(OutputChannelTestAccess::updateDiscontinuityDiagnostics(
+        channel, status));
   }
 
-  const auto snapshot = channel.tryTakeDiagnostics();
+  const auto snapshot = OutputChannelTestAccess::tryTakeDiagnostics(channel);
   ASSERT_TRUE(snapshot.has_value());
   for (InputStatus status : statuses) {
     EXPECT_EQ(snapshot->lidar_core_status_counts[indexOf(status)], 1U);
@@ -122,9 +125,9 @@ TEST(OutputChannelDiagnosticsTest, CountsAllCoreInputStatusGroups) {
 // Verifies delivery gaps remain separate numeric evidence and close rejects.
 TEST(OutputChannelDiagnosticsTest, TracksDeliveryGapsAndRejectsAfterClose) {
   OutputChannel channel;
-  ASSERT_TRUE(channel.tryTakeDiagnostics().has_value());
-  ASSERT_TRUE(channel.addLidarDeliveryGap(4U));
-  ASSERT_TRUE(channel.addImuDeliveryGap(7U));
+  ASSERT_TRUE(OutputChannelTestAccess::tryTakeDiagnostics(channel).has_value());
+  ASSERT_TRUE(OutputChannelTestAccess::addLidarDeliveryGap(channel, 4U));
+  ASSERT_TRUE(OutputChannelTestAccess::addImuDeliveryGap(channel, 7U));
   const auto before_close = channel.diagnosticsSnapshot();
   EXPECT_EQ(before_close.lidar_delivery_gap, 4U);
   EXPECT_EQ(before_close.imu_delivery_gap, 7U);
@@ -135,7 +138,7 @@ TEST(OutputChannelDiagnosticsTest, TracksDeliveryGapsAndRejectsAfterClose) {
   EXPECT_EQ(before_close.overwritten_reason_count, 1U);
 
   ASSERT_TRUE(channel.closeInputs());
-  EXPECT_FALSE(channel.addLidarDeliveryGap(1U));
+  EXPECT_FALSE(OutputChannelTestAccess::addLidarDeliveryGap(channel, 1U));
   EXPECT_FALSE(channel.updateImuDiagnostics(
       ImuConversionStatus::kAccepted, InputStatus::kAccepted));
   const auto after_close = channel.diagnosticsSnapshot();
@@ -151,22 +154,23 @@ TEST(OutputChannelDiagnosticsTest, ServicesDirtySnapshotOnlyAtOrderedIdle) {
   OutputChannel channel;
   ASSERT_TRUE(channel.enqueueEvent(SessionStarted{1U}));
   ASSERT_TRUE(channel.enqueueEvent(SessionStarted{2U}));
-  EXPECT_FALSE(channel.tryTakeDiagnostics().has_value());
+  EXPECT_FALSE(
+      OutputChannelTestAccess::tryTakeDiagnostics(channel).has_value());
 
   for (std::uint64_t sequence = 1U; sequence <= 2U; ++sequence) {
-    auto item = channel.tryPopNextOrdered();
+    auto item = OutputChannelTestAccess::tryPopNextOrdered(channel);
     ASSERT_TRUE(item.has_value());
     ASSERT_TRUE(std::holds_alternative<QueuedControlEvent>(*item));
     EXPECT_EQ(
         std::get<QueuedControlEvent>(*item).delivery_sequence,
         sequence);
   }
-  const auto diagnostic = channel.tryTakeDiagnostics();
+  const auto diagnostic = OutputChannelTestAccess::tryTakeDiagnostics(channel);
   ASSERT_TRUE(diagnostic.has_value());
   EXPECT_EQ(diagnostic->snapshot_generation, 1U);
 
   ASSERT_TRUE(channel.enqueueEvent(SessionStarted{3U}));
-  auto later = channel.tryPopNextOrdered();
+  auto later = OutputChannelTestAccess::tryPopNextOrdered(channel);
   ASSERT_TRUE(later.has_value());
   EXPECT_EQ(
       std::get<QueuedControlEvent>(*later).delivery_sequence,
@@ -176,7 +180,8 @@ TEST(OutputChannelDiagnosticsTest, ServicesDirtySnapshotOnlyAtOrderedIdle) {
 // Verifies condition waiting wakes for work and for a closed empty channel.
 TEST(OutputChannelDiagnosticsTest, WaitsWithoutPollingForDiagnosticAndClose) {
   OutputChannel diagnostic_channel;
-  ASSERT_TRUE(diagnostic_channel.tryTakeDiagnostics().has_value());
+  ASSERT_TRUE(OutputChannelTestAccess::tryTakeDiagnostics(
+      diagnostic_channel).has_value());
   auto waiting_diagnostic = std::async(
       std::launch::async,
       [&diagnostic_channel] { return diagnostic_channel.waitForWork(); });
@@ -194,7 +199,8 @@ TEST(OutputChannelDiagnosticsTest, WaitsWithoutPollingForDiagnosticAndClose) {
       2U);
 
   OutputChannel close_channel;
-  ASSERT_TRUE(close_channel.tryTakeDiagnostics().has_value());
+  ASSERT_TRUE(
+      OutputChannelTestAccess::tryTakeDiagnostics(close_channel).has_value());
   auto waiting_close = std::async(
       std::launch::async,
       [&close_channel] { return close_channel.waitForWork(); });
@@ -209,7 +215,7 @@ TEST(OutputChannelDiagnosticsTest, CancellationBlocksDirectOrderedPop) {
   ASSERT_TRUE(channel.enqueueEvent(SessionStarted{1U}));
   ASSERT_TRUE(channel.requestCancellation(CancellationReason::kNodeRequested));
 
-  EXPECT_FALSE(channel.tryPopNextOrdered().has_value());
+  EXPECT_FALSE(OutputChannelTestAccess::tryPopNextOrdered(channel).has_value());
   const auto work = channel.waitForWork();
   ASSERT_TRUE(std::holds_alternative<ChannelCancellation>(work));
   EXPECT_EQ(

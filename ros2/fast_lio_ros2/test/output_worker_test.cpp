@@ -1,4 +1,5 @@
 #include "output_worker_test_support.hpp"
+#include "output_channel_test_access.hpp"
 
 #include <gtest/gtest.h>
 
@@ -30,6 +31,7 @@ using fast_lio::ros2::QueuedControlEvent;
 using fast_lio::ros2::ShutdownLatch;
 using fast_lio::ros2::TerminationKind;
 using fast_lio::ros2::registerOutputChannelCallbacks;
+using fast_lio::ros2::test::OutputChannelTestAccess;
 using fast_lio::ros2::test::RecordKind;
 using fast_lio::ros2::test::ScriptedSink;
 using fast_lio::ros2::test::kOutputWorkerTestTimeout;
@@ -155,6 +157,35 @@ TEST(OutputWorkerTest, PreservesColdSessionAndTerminalBoundaryOrder) {
             TerminationKind::kCoreTerminalFault);
   EXPECT_EQ(terminal.primary_cause->delivery_sequence, 5U);
   EXPECT_EQ(sink->record(30U).kind, RecordKind::kEvent);
+}
+
+// Verifies a real terminal event is published before one completion callback.
+TEST(OutputWorkerTest, PublishesCoreFaultBeforeCompletionCallback) {
+  auto channel = std::make_shared<OutputChannel>();
+  ASSERT_TRUE(channel->enqueueEvent(
+      TerminalFault{3U, TerminalFaultReason::kMapCommit}));
+  auto sink = std::make_shared<ScriptedSink>();
+  std::size_t callback_count = 0;
+  fast_lio::ros2::TerminalSnapshot observed;
+  OutputWorker worker(
+      channel,
+      sink,
+      [&callback_count, &observed](
+          const fast_lio::ros2::TerminalSnapshot& terminal) {
+        ++callback_count;
+        observed = terminal;
+      });
+  ASSERT_TRUE(worker.start());
+  ASSERT_TRUE(worker.waitUntilFinished(kTimeoutMilliseconds));
+  worker.join();
+
+  EXPECT_EQ(callback_count, 1U);
+  EXPECT_TRUE(observed.finished);
+  EXPECT_FALSE(observed.success);
+  ASSERT_TRUE(observed.primary_cause.has_value());
+  EXPECT_EQ(
+      observed.primary_cause->kind,
+      TerminationKind::kCoreTerminalFault);
 }
 
 // Verifies between-source node cancellation is successful and bounded.
@@ -290,7 +321,7 @@ TEST(OutputWorkerTest, CoreCallbacksCaptureSharedChannelWithoutNodePointer) {
     std::this_thread::yield();
   }
   ASSERT_EQ(retained->eventSnapshot().accepted_count, 1U);
-  auto started = retained->tryPopNextOrdered();
+  auto started = OutputChannelTestAccess::tryPopNextOrdered(*retained);
   ASSERT_TRUE(started.has_value());
   ASSERT_TRUE(std::holds_alternative<QueuedControlEvent>(*started));
   core->stop();

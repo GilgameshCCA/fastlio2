@@ -7,10 +7,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(ament_cmake REQUIRED)
+find_package(builtin_interfaces REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(Threads REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(livox_ros_driver2 REQUIRED)
 find_package(fast_lio CONFIG REQUIRED)
@@ -44,7 +46,7 @@ add_library(fast_lio_ros2_node STATIC
   src/parameter_config.cpp
 )
 ament_target_dependencies(
-  fast_lio_ros2_node rclcpp livox_ros_driver2 sensor_msgs)
+  fast_lio_ros2_node builtin_interfaces rclcpp livox_ros_driver2 sensor_msgs)
 target_link_libraries(fast_lio_ros2_node fast_lio::core)
 target_include_directories(fast_lio_ros2_node PUBLIC src)
 
@@ -53,7 +55,7 @@ add_library(fast_lio_ros2_input_adapters STATIC
   src/mid360_message_adapter.cpp
 )
 ament_target_dependencies(
-  fast_lio_ros2_input_adapters livox_ros_driver2 sensor_msgs)
+  fast_lio_ros2_input_adapters builtin_interfaces livox_ros_driver2 sensor_msgs)
 target_link_libraries(fast_lio_ros2_input_adapters fast_lio::core)
 target_include_directories(fast_lio_ros2_input_adapters PUBLIC src)
 
@@ -63,14 +65,19 @@ add_library(fast_lio_ros2_output_channel STATIC
   src/output_worker.cpp
   src/output_worker_consumption.cpp
 )
-target_link_libraries(fast_lio_ros2_output_channel fast_lio::core)
+target_link_libraries(
+  fast_lio_ros2_output_channel fast_lio::core Threads::Threads)
 target_include_directories(fast_lio_ros2_output_channel PUBLIC src)
 
 add_library(fast_lio_ros2_result_adapter STATIC
   src/result_adapter.cpp
 )
 ament_target_dependencies(
-  fast_lio_ros2_result_adapter geometry_msgs nav_msgs sensor_msgs)
+  fast_lio_ros2_result_adapter
+  builtin_interfaces
+  geometry_msgs
+  nav_msgs
+  sensor_msgs)
 target_link_libraries(fast_lio_ros2_result_adapter fast_lio::core)
 target_include_directories(fast_lio_ros2_result_adapter PUBLIC src)
 
@@ -81,7 +88,7 @@ add_library(fast_lio_ros2_runtime_output STATIC
   src/runtime_output_pcd.cpp
 )
 ament_target_dependencies(
-  fast_lio_ros2_runtime_output geometry_msgs nav_msgs)
+  fast_lio_ros2_runtime_output builtin_interfaces geometry_msgs nav_msgs)
 target_link_libraries(
   fast_lio_ros2_runtime_output
   fast_lio_ros2_result_adapter
@@ -143,6 +150,9 @@ install(DIRECTORY config
 install(DIRECTORY launch rviz
   DESTINATION share/${PROJECT_NAME}
 )
+install(FILES "${FAST_LIO_REPOSITORY_ROOT}/LICENSE"
+  DESTINATION share/${PROJECT_NAME}
+)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -191,6 +201,28 @@ if(BUILD_TESTING)
   set_tests_properties(fast_lio_ros2_node_lifecycle_test PROPERTIES
     LABELS "phase5;node_lifecycle"
   )
+  add_executable(fast_lio_ros2_fault_exit_process
+    test/fault_exit_process.cpp
+    test/node_test_support.cpp
+  )
+  target_link_libraries(
+    fast_lio_ros2_fault_exit_process fast_lio_ros2_node)
+  target_include_directories(
+    fast_lio_ros2_fault_exit_process PRIVATE src test)
+  target_compile_definitions(
+    fast_lio_ros2_fault_exit_process PRIVATE
+    "FAST_LIO_ROS2_TEST_CONFIG_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/config/mid360.yaml\""
+  )
+  add_test(
+    NAME fast_lio_ros2_fault_exit_process
+    COMMAND $<TARGET_FILE:fast_lio_ros2_fault_exit_process>
+  )
+  set_tests_properties(fast_lio_ros2_fault_exit_process PROPERTIES
+    LABELS "phase5;node_lifecycle;adapter_fault;process"
+    ENVIRONMENT "ROS_DOMAIN_ID=146"
+    TIMEOUT 20
+    WILL_FAIL TRUE
+  )
   ament_add_gtest(fast_lio_ros2_production_node_test
     test/production_node_test.cpp
     test/node_test_support.cpp
@@ -215,6 +247,7 @@ if(BUILD_TESTING)
   )
   ament_target_dependencies(
     fast_lio_ros2_production_graph_e2e_test
+    builtin_interfaces
     geometry_msgs
     livox_ros_driver2
     nav_msgs

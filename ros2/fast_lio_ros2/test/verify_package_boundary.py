@@ -75,13 +75,14 @@ def verify_link(build_directory, repository_root, core_prefix):
             "executable links a repository build artifact")
 
 
-def verify_install(install_prefix):
-    """Verify the minimal executable and ament package resources are installed."""
+def verify_install(install_prefix, repository_root):
+    """Verify the executable, package resources, and license are installed."""
     required = (
         install_prefix / "lib/fast_lio_ros2/fastlio_mapping",
         install_prefix /
         "share/ament_index/resource_index/packages/fast_lio_ros2",
         install_prefix / "share/fast_lio_ros2/package.xml",
+        install_prefix / "share/fast_lio_ros2/LICENSE",
         install_prefix / "share/fast_lio_ros2/config/mid360.yaml",
         install_prefix / "share/fast_lio_ros2/launch/mapping_mid360.launch.py",
         install_prefix / "share/fast_lio_ros2/launch/gdb_debug_example.launch.py",
@@ -95,12 +96,26 @@ def verify_install(install_prefix):
     )
     for path in forbidden:
         require(not path.exists(), "unused ROS 1 message surface was recreated")
+    require(
+        (install_prefix / "share/fast_lio_ros2/LICENSE").read_bytes() ==
+        (repository_root / "LICENSE").read_bytes(),
+        "installed ROS 2 license differs from the repository license")
 
 
-def verify_source_metadata(package_source):
-    """Reject catkin, rosidl, source-core inclusion, and vendor scaffolding."""
+def verify_source_metadata(package_source, repository_root):
+    """Verify package license/dependencies and reject boundary violations."""
     package_xml = (package_source / "package.xml").read_text(encoding="utf-8")
+    ros1_package_xml = (repository_root / "package.xml").read_text(
+        encoding="utf-8")
     cmake = (package_source / "CMakeLists.txt").read_text(encoding="utf-8")
+    require("<license>GPLv2</license>" in package_xml,
+            "ROS 2 package license is not GPLv2")
+    require("<license>GPLv2</license>" in ros1_package_xml,
+            "ROS 1 package license is not GPLv2")
+    require("<depend>builtin_interfaces</depend>" in package_xml,
+            "ROS 2 builtin_interfaces manifest dependency is missing")
+    require("find_package(builtin_interfaces REQUIRED)" in cmake,
+            "ROS 2 builtin_interfaces CMake dependency is missing")
     forbidden = ("catkin", "rosidl_default_generators", "add_subdirectory")
     combined = package_xml + "\n" + cmake
     for token in forbidden:
@@ -132,8 +147,9 @@ def main():
             arguments.build_directory,
             arguments.repository_root,
             arguments.core_prefix)
-        verify_install(arguments.install_prefix)
-        verify_source_metadata(arguments.package_source)
+        verify_install(arguments.install_prefix, arguments.repository_root)
+        verify_source_metadata(
+            arguments.package_source, arguments.repository_root)
     except (AssertionError, KeyError, OSError, TypeError, ValueError) as error:
         print("ROS2 package boundary verification failed: {}".format(error),
               file=sys.stderr)

@@ -6,6 +6,8 @@
 
 #include <rclcpp/rclcpp.hpp>
 
+#include "fast_lio/core/fast_lio_core.hpp"
+
 namespace fast_lio {
 namespace ros2 {
 namespace test {
@@ -37,6 +39,14 @@ rclcpp::NodeOptions makeNodeTestOptions(
     const rclcpp::Context::SharedPtr& context,
     const NodeTestRoot& root,
     std::vector<rclcpp::Parameter> extra_overrides = {});
+
+// Creates deterministic mapping options used by real-core fault process tests.
+rclcpp::NodeOptions makeFaultNodeTestOptions(
+    const rclcpp::Context::SharedPtr& context,
+    const NodeTestRoot& root);
+
+// Starts the real core and fills its adapter event FIFO before worker start.
+core::StartResult startCoreWithEventOverflow(core::FastLioCore& core);
 
 }  // namespace test
 }  // namespace ros2

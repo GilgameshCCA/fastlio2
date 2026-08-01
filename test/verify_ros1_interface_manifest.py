@@ -133,7 +133,7 @@ def verify_canonical_identity() -> None:
 
 
 def verify_frozen_resources() -> None:
-    """Compare unchanged launch, config, message, RViz, and package resources."""
+    """Compare frozen resources, allowing only the reviewed license correction."""
     for directory in FROZEN_RESOURCE_DIRECTORIES:
         expected_files = list_git_files(PHASE2_START_HEAD, directory)
         actual_files = list_current_files(directory)
@@ -150,9 +150,15 @@ def verify_frozen_resources() -> None:
     for relative_path in FROZEN_RESOURCE_FILES:
         path = REPOSITORY / relative_path
         require(path.is_file(), f"missing frozen resource: {relative_path}")
+        expected = read_git_file(PHASE2_START_HEAD, relative_path)
+        if relative_path == "package.xml":
+            expected = expected.replace(
+                b"<license>BSD</license>",
+                b"<license>GPLv2</license>",
+                1,
+            )
         require(
-            path.read_bytes()
-            == read_git_file(PHASE2_START_HEAD, relative_path),
+            path.read_bytes() == expected,
             f"frozen resource differs: {relative_path}",
         )
 

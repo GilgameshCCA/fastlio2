@@ -1,4 +1,5 @@
 #include "output_channel.hpp"
+#include "output_channel_test_access.hpp"
 
 #include <gtest/gtest.h>
 
@@ -31,6 +32,7 @@ using fast_lio::ros2::OutputChannel;
 using fast_lio::ros2::OrderedChannelItem;
 using fast_lio::ros2::QueuedControlEvent;
 using fast_lio::ros2::QueuedFrameResult;
+using fast_lio::ros2::test::OutputChannelTestAccess;
 
 constexpr auto kTestTimeout = std::chrono::seconds(10);
 
@@ -160,7 +162,7 @@ std::array<std::optional<QueuedFrameResult>, 4> popAll(
     OutputChannel& channel) {
   std::array<std::optional<QueuedFrameResult>, 4> results;
   for (auto& result : results) {
-    result = channel.tryPopResult();
+    result = OutputChannelTestAccess::tryPopResult(channel);
   }
   return results;
 }
@@ -178,7 +180,7 @@ TEST(ResultQueueTest, StartsIdleWithFixedCapacity) {
   EXPECT_EQ(snapshot.rejected_count, 0U);
   EXPECT_EQ(snapshot.capacity_reached_session_count, 0U);
   EXPECT_FALSE(snapshot.input_closed);
-  EXPECT_FALSE(channel.tryPopResult().has_value());
+  EXPECT_FALSE(OutputChannelTestAccess::tryPopResult(channel).has_value());
   EXPECT_EQ(
       makeCoreConfig().result_queue_capacity +
           fast_lio::core::kResultPoolExtraSlots,
@@ -213,7 +215,7 @@ TEST(ResultQueueTest, DropsOldestAndKeepsNewestPublicLeases) {
         retained[index]->delivery_sequence,
         snapshot.accepted_count - 3U + index);
   }
-  EXPECT_FALSE(channel.tryPopResult().has_value());
+  EXPECT_FALSE(OutputChannelTestAccess::tryPopResult(channel).has_value());
 
   retained[2].reset();
   retained[0].reset();
@@ -229,7 +231,7 @@ TEST(ResultQueueTest, SlowConsumerRemainsBoundedWithoutCorePoolExhaustion) {
   startCore(core, channel);
   std::size_t input_index = 0;
   driveUntilAccepted(core, channel, 1U, input_index);
-  auto held = channel.tryPopResult();
+  auto held = OutputChannelTestAccess::tryPopResult(channel);
   ASSERT_TRUE(held.has_value());
 
   driveUntilAccepted(core, channel, 12U, input_index);
@@ -259,7 +261,7 @@ TEST(ResultQueueTest, CloseRejectsCallbacksAndLeaseOutlivesCore) {
     startCore(*core, channel);
     std::size_t input_index = 0;
     driveUntilAccepted(*core, channel, 1U, input_index);
-    held = channel.tryPopResult();
+    held = OutputChannelTestAccess::tryPopResult(channel);
     ASSERT_TRUE(held.has_value());
     ASSERT_TRUE(static_cast<bool>(held->lease));
 
@@ -294,7 +296,7 @@ TEST(ResultQueueTest, SharesSequenceAcrossPublicEventAndResultCallbacks) {
   bool saw_event = false;
   bool saw_result = false;
   std::uint64_t previous_sequence = 0;
-  while (auto item = channel.tryPopNextOrdered()) {
+  while (auto item = OutputChannelTestAccess::tryPopNextOrdered(channel)) {
     const std::uint64_t sequence = std::visit(
         [](const auto& value) { return value.delivery_sequence; }, *item);
     EXPECT_GT(sequence, previous_sequence);
@@ -323,7 +325,7 @@ TEST(ResultQueueTest, CancellationBlocksDirectResultPop) {
   ASSERT_GT(retained, 0U);
   ASSERT_TRUE(channel.requestCancellation(
       CancellationReason::kExternalContext));
-  EXPECT_FALSE(channel.tryPopResult().has_value());
+  EXPECT_FALSE(OutputChannelTestAccess::tryPopResult(channel).has_value());
   const auto released = channel.closeAndReleasePending();
   EXPECT_EQ(released.counts.results, retained);
   EXPECT_EQ(channel.resultSnapshot().size, 0U);

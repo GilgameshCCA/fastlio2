@@ -13,6 +13,9 @@
 
 namespace fast_lio {
 namespace ros2 {
+namespace test {
+class OutputChannelTestAccess;
+}  // namespace test
 
 /**
  * Fixed-capacity ordered handoff from core callbacks to one output consumer.
@@ -23,18 +26,17 @@ namespace ros2 {
  * - A ninth event latches one independent AdapterFault and closes all inputs.
  * - Accepted results, events, and the first producer fault receive one shared
  *   monotonic delivery_sequence under the channel lock.
- * - tryPopNextOrdered() merges the three heads by their sequence. No callback
- *   invokes ROS, file, log, or user sink code while holding this lock.
+ * - waitForWork() merges the three heads by their sequence. No callback invokes
+ *   ROS, file, log, or user sink code while holding this lock.
  *
  * Example:
  *   channel.enqueueEvent(event);
- *   if (auto item = channel.tryPopNextOrdered()) {
- *     consume(std::move(*item));
- *   }
+ *   ChannelWork work = channel.waitForWork();
+ *   consume(std::move(work));
  *
  * The module does not copy result leases, grow queue storage, start a thread,
- * or expose mutable slots. Callers must not bypass tryPopNextOrdered() when
- * more than the result source is active.
+ * or expose mutable slots. Callers must not add a second consumer or bypass
+ * waitForWork() when more than the result source is active.
  */
 class OutputChannel {
  public:
@@ -78,24 +80,6 @@ class OutputChannel {
       ImuConversionStatus adapter_status,
       std::optional<core::InputStatus> core_status);
 
-  // Counts one adapter discontinuity notification disposition.
-  bool updateDiscontinuityDiagnostics(core::InputStatus status);
-
-  // Adds a LiDAR end-to-end gap without relabeling it as DDS loss.
-  bool addLidarDeliveryGap(std::uint64_t count);
-
-  // Adds an IMU end-to-end gap without relabeling it as DDS loss.
-  bool addImuDeliveryGap(std::uint64_t count);
-
-  // Moves the globally earliest result out only when no earlier head exists.
-  std::optional<QueuedFrameResult> tryPopResult();
-
-  // Moves the globally earliest result, event, or pending fault out.
-  std::optional<OrderedChannelItem> tryPopNextOrdered();
-
-  // Takes one dirty diagnostic only when every ordered head is empty.
-  std::optional<InputDiagnosticsSnapshot> tryTakeDiagnostics();
-
   // Waits without polling and selects ordered, diagnostic, or closed work.
   ChannelWork waitForWork();
 
@@ -124,6 +108,26 @@ class OutputChannel {
   InputDiagnosticsSnapshot diagnosticsSnapshot() const;
 
  private:
+  friend class test::OutputChannelTestAccess;
+
+  // Counts one source-only test discontinuity notification disposition.
+  bool updateDiscontinuityDiagnostics(core::InputStatus status);
+
+  // Adds a source-only test LiDAR gap without relabeling it as DDS loss.
+  bool addLidarDeliveryGap(std::uint64_t count);
+
+  // Adds a source-only test IMU gap without relabeling it as DDS loss.
+  bool addImuDeliveryGap(std::uint64_t count);
+
+  // Moves the earliest result for source-only queue contract tests.
+  std::optional<QueuedFrameResult> tryPopResult();
+
+  // Moves the earliest ordered source for source-only queue contract tests.
+  std::optional<OrderedChannelItem> tryPopNextOrdered();
+
+  // Takes one idle diagnostic for source-only scheduling contract tests.
+  std::optional<InputDiagnosticsSnapshot> tryTakeDiagnostics();
+
   // Returns whether any result, event, or producer fault is selectable.
   bool hasOrderedWorkLocked() const;
 

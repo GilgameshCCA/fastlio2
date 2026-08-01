@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -43,18 +44,25 @@ class ShutdownLatch {
  *
  * start() creates at most one thread. The worker never holds the channel lock
  * while invoking OutputSink, and every terminal path closes/releases pending
- * work before publishing a fixed TerminalSnapshot. closeAndJoin() is the
- * normal drain/finalize path; requestCancellation() truncates pending work.
+ * work before publishing a fixed TerminalSnapshot and invoking one immutable
+ * completion observer. The observer may wake an owning context but must not
+ * join this worker. closeAndJoin() is the normal drain/finalize path;
+ * requestCancellation() truncates pending work.
  */
 class OutputWorker {
  public:
+  /** Immutable terminal state observer invoked after snapshot publication. */
+  using TerminalCompletionFunction =
+      std::function<void(const TerminalSnapshot&)>;
+
   // Frozen upper bound from one in-flight item plus all fixed channel slots.
   static constexpr std::size_t kMaximumShutdownWorkUnits = 15;
 
-  // Retains shared channel/sink ownership until the worker is joined.
+  // Retains dependencies and one post-publication completion observer.
   OutputWorker(
       std::shared_ptr<OutputChannel> channel,
-      std::shared_ptr<OutputSink> sink);
+      std::shared_ptr<OutputSink> sink,
+      TerminalCompletionFunction terminal_completion = {});
 
   // Closes the channel and joins any started worker without throwing.
   ~OutputWorker();
@@ -124,6 +132,7 @@ class OutputWorker {
 
   std::shared_ptr<OutputChannel> channel_;
   std::shared_ptr<OutputSink> sink_;
+  TerminalCompletionFunction terminal_completion_;
   mutable std::mutex state_mutex_;
   mutable std::condition_variable state_condition_;
   std::mutex join_mutex_;

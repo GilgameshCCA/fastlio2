@@ -3,12 +3,17 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -23,8 +28,10 @@ using fast_lio::core::StartStatus;
 using fast_lio::ros2::FastLioNode;
 using fast_lio::ros2::TerminationKind;
 using fast_lio::ros2::test::NodeTestRoot;
+using fast_lio::ros2::test::makeFaultNodeTestOptions;
 using fast_lio::ros2::test::makeNodeTestContext;
 using fast_lio::ros2::test::makeNodeTestOptions;
+using fast_lio::ros2::test::startCoreWithEventOverflow;
 
 /** Releases a fixed number of lifecycle callers at one barrier. */
 class LifecycleGate {
@@ -73,6 +80,44 @@ TEST(NodeLifecycleTest, RejectsInvalidConfigurationBeforeCoreStart) {
   EXPECT_EQ(start_calls.load(std::memory_order_relaxed), 0);
   EXPECT_TRUE(context->is_valid());
   EXPECT_TRUE(context->shutdown("invalid configuration test complete"));
+}
+
+// Verifies core-only validation cannot truncate files from an earlier run.
+TEST(NodeLifecycleTest, PreservesRuntimeFilesWhenCoreConfigurationIsInvalid) {
+  NodeTestRoot root;
+  const std::filesystem::path log_directory = root.path() / "Log";
+  std::filesystem::create_directories(log_directory);
+  const std::array<std::filesystem::path, 3> files{{
+      log_directory / "mat_pre.txt",
+      log_directory / "mat_out.txt",
+      log_directory / "dbg.txt"}};
+  const std::string sentinel = "previous-run-sentinel\n";
+  for (const auto& file : files) {
+    std::ofstream stream(file);
+    ASSERT_TRUE(stream.is_open());
+    stream << sentinel;
+    ASSERT_TRUE(stream.good());
+  }
+
+  const auto context = makeNodeTestContext();
+  const auto options = makeNodeTestOptions(
+      context,
+      root,
+      {rclcpp::Parameter("preprocess/scan_line", std::int64_t{0})});
+  EXPECT_THROW(
+      std::make_shared<FastLioNode>(options),
+      std::invalid_argument);
+
+  for (const auto& file : files) {
+    std::ifstream stream(file);
+    ASSERT_TRUE(stream.is_open());
+    const std::string content{
+        std::istreambuf_iterator<char>(stream),
+        std::istreambuf_iterator<char>()};
+    EXPECT_EQ(content, sentinel) << file;
+  }
+  EXPECT_TRUE(context->is_valid());
+  EXPECT_TRUE(context->shutdown("core configuration test complete"));
 }
 
 // Verifies a core start failure unwinds the node and does not poison retry.
@@ -142,6 +187,36 @@ TEST(NodeLifecycleTest, StopsNoInputExecutorConcurrentlyAndRepeatedly) {
   executor.remove_node(node);
   node.reset();
   EXPECT_FALSE(context->is_valid());
+}
+
+// Verifies a real core event overflow wakes the executor without SIGINT.
+TEST(NodeLifecycleTest, AdapterFaultAutomaticallyShutsDownNodeContext) {
+  NodeTestRoot root;
+  const auto context = makeNodeTestContext();
+  auto node = std::make_shared<FastLioNode>(
+      makeFaultNodeTestOptions(context, root),
+      startCoreWithEventOverflow);
+  rclcpp::ExecutorOptions executor_options;
+  executor_options.context = context;
+  rclcpp::executors::SingleThreadedExecutor executor(executor_options);
+  executor.add_node(node);
+  std::thread spinner([&executor] { executor.spin(); });
+
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (context->is_valid() &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::yield();
+  }
+  EXPECT_FALSE(context->is_valid());
+  spinner.join();
+  node->stop();
+  const auto terminal = node->terminalSnapshot();
+  ASSERT_TRUE(terminal.primary_cause.has_value());
+  EXPECT_EQ(terminal.primary_cause->kind, TerminationKind::kAdapterFault);
+  EXPECT_FALSE(terminal.success);
+  EXPECT_FALSE(node->successful());
+  executor.remove_node(node);
 }
 
 }  // namespace

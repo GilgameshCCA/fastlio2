@@ -24,11 +24,12 @@ class RuntimeLogSink;
 /**
  * Production ROS 2 owner of the installed core and thin adapter modules.
  *
- * Construction reads the 32 parameters, prepares runtime files, creates the
- * fixed output channel/publishers/core/subscriptions, then starts exactly one
- * output worker after all resources are ready. Input callbacks only compose a
- * pure message adapter, one public core push, and one fixed diagnostic update.
- * stop() first closes ROS input, stops the core, then closes/joins output work.
+ * Construction reads the 32 parameters, validates the unstarted core before
+ * runtime-file side effects, creates the fixed output channel/publishers and
+ * subscriptions, then starts exactly one output worker after all resources are
+ * ready. Input callbacks only compose a pure message adapter, one public core
+ * push, and one fixed diagnostic update. A fault completion disables input and
+ * closes this node's context; stop() performs the later ordered join.
  *
  * Example:
  *   auto node = std::make_shared<fast_lio::ros2::FastLioNode>(options);
@@ -72,6 +73,9 @@ class FastLioNode final : public rclcpp::Node {
 
   // Stops every resource created after a successful core start attempt.
   void rollbackConstruction() noexcept;
+
+  // Stops input and wakes spin after one non-successful output completion.
+  void handleOutputCompletion(const TerminalSnapshot& terminal) noexcept;
 
   // Converts, pushes, and records one LiDAR callback outcome only.
   void handleLidarMessage(

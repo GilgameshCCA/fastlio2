@@ -86,8 +86,11 @@ std::optional<CancellationReason> ShutdownLatch::classify(
 // Retains shared channel/sink ownership until the worker is joined.
 OutputWorker::OutputWorker(
     std::shared_ptr<OutputChannel> channel,
-    std::shared_ptr<OutputSink> sink)
-    : channel_(std::move(channel)), sink_(std::move(sink)) {}
+    std::shared_ptr<OutputSink> sink,
+    TerminalCompletionFunction terminal_completion)
+    : channel_(std::move(channel)),
+      sink_(std::move(sink)),
+      terminal_completion_(std::move(terminal_completion)) {}
 
 // Closes the channel and joins any started worker without throwing.
 OutputWorker::~OutputWorker() {
@@ -249,11 +252,20 @@ void OutputWorker::finish(
        released_fault_count == 0U);
   terminal.finished = true;
 
+  TerminalSnapshot published;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     terminal_snapshot_ = std::move(terminal);
+    published = terminal_snapshot_;
   }
   state_condition_.notify_all();
+  if (terminal_completion_) {
+    try {
+      terminal_completion_(published);
+    } catch (...) {
+      // Completion observers cannot change the already-published outcome.
+    }
+  }
 }
 
 // Stores a secondary cause without replacing an already selected primary.
