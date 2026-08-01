@@ -1,0 +1,738 @@
+{
+  "schema_version": 1,
+  "source_inventory": "ros1_migration_inventory.json",
+  "parameter_contract": {
+    "mapping": "identity",
+    "count": 32,
+    "default_rule": "preserve canonical ROS 1 code and launch values except pcd_save/interval",
+    "runtime_updates": "reject algorithm and output parameter changes",
+    "parameters": [
+      {
+        "name": "publish/path_en",
+        "ros1_type": "bool",
+        "ros2_type": "BOOL",
+        "target_type": "bool"
+      },
+      {
+        "name": "publish/scan_publish_en",
+        "ros1_type": "bool",
+        "ros2_type": "BOOL",
+        "target_type": "bool"
+      },
+      {
+        "name": "publish/dense_publish_en",
+        "ros1_type": "bool",
+        "ros2_type": "BOOL",
+        "target_type": "bool"
+      },
+      {
+        "name": "publish/scan_bodyframe_pub_en",
+        "ros1_type": "bool",
+        "ros2_type": "BOOL",
+        "target_type": "bool"
+      },
+      {
+        "name": "max_iteration",
+        "ros1_type": "int",
+        "ros2_type": "INTEGER",
+        "target_type": "int",
+        "conversion": "reject outside target int range"
+      },
+      {
+        "name": "map_file_path",
+        "ros1_type": "string",
+        "ros2_type": "STRING",
+        "target_type": "string",
+        "production_state": "read_but_unused"
+      },
+      {
+        "name": "common/lid_topic",
+        "ros1_type": "string",
+        "ros2_type": "STRING",
+        "target_type": "string"
+      },
+      {
+        "name": "common/imu_topic",
+        "ros1_type": "string",
+        "ros2_type": "STRING",
+        "target_type": "string"
+      },
+      {
+        "name": "common/time_sync_en",
+        "ros1_type": "bool",
+        "ros2_type": "BOOL",
+        "target_type": "bool"
+      },
+      {
+        "name": "common/time_offset_lidar_to_imu",
+        "ros1_type": "double",
+        "ros2_type": "DOUBLE",
+        "target_type": "double"
+      },
+      {
+        "name": "common/output_directory",
+        "ros1_type": "string",
+        "ros2_type": "STRING",
+        "target_type": "string"
+      },
+      {
+        "name": "filter_size_corner",
+        "ros1_type": "double",
+        "ros2_type": "DOUBLE",
+        "target_type": "double",
+        "production_state": "read_but_unused"
+      },
+      {
+        "name": "filter_size_surf",
+        "ros1_type": "double",
+        "ros2_type": "DOUBLE",
+        "target_type": "double"
+      },
+      {
+        "name": "filter_size_map",
+        "ros1_type": "double",
+        "ros2_type": "DOUBLE",
+        "target_type": "double"
+      },
+      {
+        "name": "cube_side_length",
+        "ros1_type": "double",
+        "ros2_type": "DOUBLE",
+        "target_type": "double"
+      },
+      {
+        "name": "mapping/det_range",
+        "ros1_type": "float",
+        "ros2_type": "DOUBLE",
+        "target_type": "float",
+        "conversion": "reject non-finite or outside target float range, then narrow"
+      },
+      {
+        "name": "mapping/fov_degree",
+        "ros1_type": "double",
+        "ros2_type": "DOUBLE",
+        "target_type": "double"
+      },
+      {
+        "name": "mapping/gyr_cov",
+        "ros1_type": "double",
+        "ros2_type": "DOUBLE",
+        "target_type": "double"
+      },
+      {
+        "name": "mapping/acc_cov",
+        "ros1_type": "double",
+        "ros2_type": "DOUBLE",
+        "target_type": "double"
+      },
+      {
+        "name": "mapping/b_gyr_cov",
+        "ros1_type": "double",
+        "ros2_type": "DOUBLE",
+        "target_type": "double"
+      },
+      {
+        "name": "mapping/b_acc_cov",
+        "ros1_type": "double",
+        "ros2_type": "DOUBLE",
+        "target_type": "double"
+      },
+      {
+        "name": "preprocess/blind",
+        "ros1_type": "double",
+        "ros2_type": "DOUBLE",
+        "target_type": "double"
+      },
+      {
+        "name": "preprocess/lidar_type",
+        "ros1_type": "int",
+        "ros2_type": "INTEGER",
+        "target_type": "int",
+        "conversion": "reject outside target int range"
+      },
+      {
+        "name": "preprocess/scan_line",
+        "ros1_type": "int",
+        "ros2_type": "INTEGER",
+        "target_type": "int",
+        "conversion": "reject outside target int range"
+      },
+      {
+        "name": "point_filter_num",
+        "ros1_type": "int",
+        "ros2_type": "INTEGER",
+        "target_type": "int",
+        "conversion": "reject outside target int range"
+      },
+      {
+        "name": "feature_extract_enable",
+        "ros1_type": "bool",
+        "ros2_type": "BOOL",
+        "target_type": "bool"
+      },
+      {
+        "name": "runtime_pos_log_enable",
+        "ros1_type": "bool",
+        "ros2_type": "BOOL",
+        "target_type": "bool"
+      },
+      {
+        "name": "mapping/extrinsic_est_en",
+        "ros1_type": "bool",
+        "ros2_type": "BOOL",
+        "target_type": "bool"
+      },
+      {
+        "name": "pcd_save/pcd_save_en",
+        "ros1_type": "bool",
+        "ros2_type": "BOOL",
+        "target_type": "bool"
+      },
+      {
+        "name": "pcd_save/interval",
+        "ros1_type": "int",
+        "ros2_type": "INTEGER",
+        "target_type": "int",
+        "code_default": 50,
+        "launch_value": 50,
+        "valid_range_inclusive": [
+          1,
+          100
+        ],
+        "invalid_minus_one_reason": "pcd_interval_out_of_range",
+        "invalid_minus_one_text": "pcd_save/interval must be in [1, 100]; -1 unbounded accumulation is unsupported in ROS 2"
+      },
+      {
+        "name": "mapping/extrinsic_T",
+        "ros1_type": "double_array",
+        "ros2_type": "DOUBLE_ARRAY",
+        "target_type": "double_array"
+      },
+      {
+        "name": "mapping/extrinsic_R",
+        "ros1_type": "double_array",
+        "ros2_type": "DOUBLE_ARRAY",
+        "target_type": "double_array"
+      }
+    ]
+  },
+  "input_adapter_contract": {
+    "lidar": {
+      "source_type": "livox_ros_driver2/msg/CustomMsg",
+      "target_type": "fast_lio::core::Mid360Frame",
+      "outcomes": [
+        "accepted",
+        "point_count_mismatch",
+        "non_finite_timestamp",
+        "non_finite_point_coordinate"
+      ],
+      "copied_fields": [
+        "header stamp as source-clock seconds",
+        "x",
+        "y",
+        "z",
+        "reflectivity",
+        "tag",
+        "line",
+        "offset_time"
+      ],
+      "units": "metres and offset_time nanoseconds unchanged",
+      "order": "source point order unchanged"
+    },
+    "imu": {
+      "source_type": "sensor_msgs/msg/Imu",
+      "target_type": "fast_lio::core::ImuSample",
+      "outcomes": [
+        "accepted",
+        "non_finite_timestamp",
+        "non_finite_specific_force",
+        "non_finite_angular_velocity"
+      ],
+      "copied_fields": [
+        "header stamp as source-clock seconds",
+        "linear_acceleration xyz as native specific force",
+        "angular_velocity xyz"
+      ],
+      "ignored_fields": [
+        "orientation",
+        "orientation covariance",
+        "angular velocity covariance",
+        "linear acceleration covariance"
+      ],
+      "units": "native g and rad/s unchanged"
+    },
+    "failure_guarantee": "return a closed outcome and leave the caller target unchanged",
+    "forbidden": [
+      "unit conversion",
+      "axis rotation",
+      "clock correction or synchronization",
+      "core call",
+      "logging or I/O"
+    ]
+  },
+  "qos_defaults": {
+    "history": "KEEP_LAST",
+    "durability": "VOLATILE",
+    "liveliness": "AUTOMATIC",
+    "deadline": "default_infinite",
+    "lifespan": "default_infinite"
+  },
+  "graph": {
+    "node": {
+      "package": "fast_lio_ros2",
+      "executable": "fastlio_mapping",
+      "default_name": "laserMapping"
+    },
+    "application_publisher_count": 6,
+    "tf_publisher_is_additional": true,
+    "topics": [
+      {
+        "direction": "subscribe",
+        "name": "/livox/lidar",
+        "name_parameter": "common/lid_topic",
+        "type": "livox_ros_driver2/msg/CustomMsg",
+        "reliability": "RELIABLE",
+        "depth": 4,
+        "state": "consumed"
+      },
+      {
+        "direction": "subscribe",
+        "name": "/livox/imu",
+        "name_parameter": "common/imu_topic",
+        "type": "sensor_msgs/msg/Imu",
+        "reliability": "RELIABLE",
+        "depth": 256,
+        "state": "consumed"
+      },
+      {
+        "direction": "publish",
+        "name": "/cloud_registered",
+        "type": "sensor_msgs/msg/PointCloud2",
+        "reliability": "BEST_EFFORT",
+        "depth": 1,
+        "frame": "camera_init",
+        "gate": "retained result && publish/scan_publish_en",
+        "state": "published"
+      },
+      {
+        "direction": "publish",
+        "name": "/cloud_registered_body",
+        "type": "sensor_msgs/msg/PointCloud2",
+        "reliability": "BEST_EFFORT",
+        "depth": 1,
+        "frame": "body",
+        "gate": "retained result && publish/scan_publish_en && publish/scan_bodyframe_pub_en",
+        "state": "published"
+      },
+      {
+        "direction": "publish",
+        "name": "/cloud_effected",
+        "type": "sensor_msgs/msg/PointCloud2",
+        "reliability": "BEST_EFFORT",
+        "depth": 1,
+        "frame": "camera_init",
+        "gate": "none",
+        "state": "advertised_only_no_data"
+      },
+      {
+        "direction": "publish",
+        "name": "/Laser_map",
+        "type": "sensor_msgs/msg/PointCloud2",
+        "reliability": "BEST_EFFORT",
+        "depth": 1,
+        "frame": "camera_init",
+        "gate": "none",
+        "state": "advertised_only_no_data"
+      },
+      {
+        "direction": "publish",
+        "name": "/Odometry",
+        "type": "nav_msgs/msg/Odometry",
+        "reliability": "RELIABLE",
+        "depth": 10,
+        "frame": "camera_init",
+        "child_frame": "body",
+        "gate": "each retained result",
+        "state": "published"
+      },
+      {
+        "direction": "publish",
+        "name": "/path",
+        "type": "nav_msgs/msg/Path",
+        "reliability": "RELIABLE",
+        "depth": 1,
+        "frame": "camera_init",
+        "gate": "publish/path_en && every tenth retained result",
+        "state": "published"
+      }
+    ],
+    "dynamic_tf": {
+      "topic": "/tf",
+      "parent": "camera_init",
+      "child": "body",
+      "reliability": "RELIABLE",
+      "depth": 10,
+      "stamp": "lidar_end_time"
+    }
+  },
+  "value_contract": {
+    "odometry": "post_update_state plus current_odometry_covariance; zero twist",
+    "point_fields": [
+      "x",
+      "y",
+      "z",
+      "intensity"
+    ],
+    "cloud_registered": "dense setting selects undistorted_world or downsampled_world",
+    "cloud_registered_body": "undistorted_imu_body",
+    "path_pose_period": 10,
+    "path_max_poses": 1000,
+    "path_pose_frame": "camera_init",
+    "path_pose_stamp": "lidar_end_time",
+    "path_header_frame": "camera_init",
+    "path_header_stamp": "node_start_time",
+    "core_read_only_addition_required": {
+      "field": "FrameResult::session_relative_lidar_begin_time_seconds",
+      "type": "double",
+      "unit": "seconds",
+      "meaning": "current lidar begin time minus the first ready LiDAR group begin time anchored for the same session",
+      "reason": "preserve the legacy relative-time file column without exposing a mutable or absolute session anchor"
+    }
+  },
+  "runtime_files": {
+    "output_root_resolution": {
+      "configured_nonempty": "resolve the configured directory to an absolute root",
+      "empty_with_ROS_HOME": "$ROS_HOME/fast_lio",
+      "empty_without_ROS_HOME": "<current_working_directory>/fast_lio"
+    },
+    "directories": [
+      "Log",
+      "PCD"
+    ],
+    "state_and_timing": "stream retained results; do not retain process-lifetime row history",
+    "files": [
+      {
+        "path": "Log/mat_pre.txt",
+        "behavior": "stream one pre-update state row per retained result"
+      },
+      {
+        "path": "Log/mat_out.txt",
+        "behavior": "stream one post-update state row per retained result when runtime_pos_log_enable"
+      },
+      {
+        "path": "Log/pos_log.txt",
+        "behavior": "stream one position/state row per retained result when runtime_pos_log_enable"
+      },
+      {
+        "path": "Log/fast_lio_time_log.csv",
+        "behavior": "stream the header and one timing row per retained result when runtime_pos_log_enable"
+      },
+      {
+        "path": "Log/dbg.txt",
+        "behavior": "preserve the finite legacy empty file"
+      }
+    ],
+    "row_contracts": {
+      "common_relative_time": "FrameResult.session_relative_lidar_begin_time_seconds",
+      "mat_pre": {
+        "state": "current pre_update_state",
+        "body_euler": "previous retained result post-update Euler, or zero for the first retained result in a session",
+        "point_count": "absent",
+        "field_order": "relative_time body_euler position extrinsic_euler extrinsic_translation velocity gyro_bias accel_bias gravity"
+      },
+      "mat_out": {
+        "state": "current post_update_state",
+        "body_euler": "current post-update Euler",
+        "point_count": "statistics.undistorted_point_count",
+        "field_order": "relative_time body_euler position extrinsic_euler extrinsic_translation velocity gyro_bias accel_bias gravity point_count"
+      },
+      "pos_log": {
+        "state": "current post_update_state",
+        "rotation": "SO3 logarithm of current post-update rotation",
+        "field_order": "relative_time rotation_log position zero3 velocity zero3 gyro_bias accel_bias gravity"
+      },
+      "timing_csv": {
+        "timestamp": "lidar_begin_time_seconds",
+        "columns": [
+          "time_stamp",
+          "total time",
+          "scan point size",
+          "incremental time",
+          "search time fixed zero",
+          "delete size",
+          "delete time",
+          "tree size st",
+          "tree size end",
+          "add point size",
+          "preprocess time"
+        ]
+      }
+    },
+    "removed_legacy_file": "Log/imu.txt",
+    "pcd": {
+      "file_pattern": "PCD/scans_<session_id>_<segment_index>.pcd",
+      "point_type": "pcl::PointXYZINormal",
+      "point_fields": [
+        "x",
+        "y",
+        "z",
+        "intensity",
+        "normal_x",
+        "normal_y",
+        "normal_z",
+        "curvature"
+      ],
+      "session_id_starts_at": 1,
+      "segment_index_starts_at": 1,
+      "maximum_frames_per_segment": 100,
+      "maximum_points_per_segment": 1000000,
+      "segment_index_scope": "restart at 1 for each session and increase monotonically within that session",
+      "boundary_order": "reject a single over-limit frame; otherwise flush a nonempty segment before an append that would exceed a boundary, append the frame, then flush immediately when the append reaches interval, frame, or point boundary",
+      "single_frame_limit_reason": "pcd_frame_point_limit",
+      "write_failure_reason": "pcd_write_failed",
+      "flush_nonempty_on": [
+        "SessionInterrupted",
+        "normal shutdown"
+      ]
+    }
+  },
+  "dds_loss_evidence": [
+    {
+      "topic": "/livox/lidar",
+      "status": "unknown",
+      "subscription_event_callback": "unwired",
+      "numeric_value": null,
+      "end_to_end_delivery_gap_field": "lidar_delivery_gap"
+    },
+    {
+      "topic": "/livox/imu",
+      "status": "unknown",
+      "subscription_event_callback": "unwired",
+      "numeric_value": null,
+      "end_to_end_delivery_gap_field": "imu_delivery_gap"
+    }
+  ],
+  "dds_loss_contract": {
+    "rclcpp_version": "16.0.19",
+    "api": "rclcpp::SubscriptionEventCallbacks::message_lost_callback",
+    "event_type": "rclcpp::QOSMessageLostInfo",
+    "total_count": "cumulative lost samples reported by the RMW source",
+    "total_count_change": "increment since the previous callback",
+    "target_callback_policy": "unwired for both topics because no forced gap was attributable to a message-lost event",
+    "forced_gap_evidence": [
+      {
+        "rmw": "CycloneDDS 1.3.4",
+        "topic": "/livox/lidar",
+        "published": 5000,
+        "received": 80,
+        "delivery_gap": 4920,
+        "message_lost_events": 0
+      },
+      {
+        "rmw": "CycloneDDS 1.3.4",
+        "topic": "/livox/imu",
+        "published": 50000,
+        "received": 280,
+        "delivery_gap": 49720,
+        "message_lost_events": 0
+      },
+      {
+        "rmw": "Fast DDS 6.2.10",
+        "topic": "/livox/lidar",
+        "published": 5000,
+        "received": 11,
+        "delivery_gap": 4989,
+        "message_lost_events": 0
+      },
+      {
+        "rmw": "Fast DDS 6.2.10",
+        "topic": "/livox/imu",
+        "published": 50000,
+        "received": 314,
+        "delivery_gap": 49686,
+        "message_lost_events": 0
+      }
+    ],
+    "inference_rule": "delivery_gap never implies DDS loss and zero callback events never implies zero DDS loss"
+  },
+  "resources": {
+    "config": "config/mid360.yaml",
+    "launch": [
+      "launch/mapping_mid360.launch.py",
+      "launch/gdb_debug_example.launch.py"
+    ],
+    "launch_contract": {
+      "mapping_arguments": {
+        "rviz": true,
+        "launch_prefix": ""
+      },
+      "mapping_nodes": [
+        "fast_lio_ros2/fastlio_mapping as laserMapping",
+        "rviz2/rviz2 when rviz=true"
+      ],
+      "parameter_file": "config/mid360.yaml",
+      "gdb_arguments": {
+        "rviz": false,
+        "launch_prefix": "gdb -ex run --args"
+      }
+    },
+    "rviz": "rviz/loam_livox.rviz",
+    "rviz_fixed_frame": "camera_init",
+    "rviz_topic_states": [
+      {
+        "plugin": "rviz_default_plugins/PointCloud2",
+        "topic": "/cloud_registered",
+        "enabled": true
+      },
+      {
+        "plugin": "rviz_default_plugins/Odometry",
+        "topic": "/Odometry",
+        "enabled": true
+      },
+      {
+        "plugin": "rviz_default_plugins/Path",
+        "topic": "/path",
+        "enabled": true
+      },
+      {
+        "plugin": "rviz_default_plugins/PointCloud2",
+        "topic": "/cloud_effected",
+        "enabled": false
+      },
+      {
+        "plugin": "rviz_default_plugins/PointCloud2",
+        "topic": "/Laser_map",
+        "enabled": false
+      }
+    ],
+    "install": [
+      "lib/fast_lio_ros2/fastlio_mapping",
+      "share/fast_lio_ros2/package.xml",
+      "share/ament_index/resource_index/packages/fast_lio_ros2",
+      "share/fast_lio_ros2/config",
+      "share/fast_lio_ros2/launch",
+      "share/fast_lio_ros2/rviz"
+    ],
+    "not_migrated": [
+      "Pose6D message generation and installation",
+      "ROS 1 catkin metadata"
+    ]
+  },
+  "package_dependencies": {
+    "buildtool": [
+      "ament_cmake"
+    ],
+    "build_and_runtime": [
+      "rclcpp",
+      "sensor_msgs",
+      "nav_msgs",
+      "geometry_msgs",
+      "tf2_ros",
+      "livox_ros_driver2"
+    ],
+    "runtime_resources": [
+      "launch",
+      "launch_ros",
+      "ament_index_python",
+      "rviz2"
+    ],
+    "test": [
+      "ament_cmake_gtest"
+    ],
+    "cmake_config": [
+      "fast_lio",
+      "PCL"
+    ],
+    "forbidden": [
+      "catkin",
+      "rosidl_default_generators",
+      "source-tree add_subdirectory of FAST_LIO"
+    ]
+  },
+  "allowed_differences": [
+    {
+      "decisions": [
+        "D5-5",
+        "D5-11"
+      ],
+      "difference": "ROS 2 message namespaces and Driver2 CustomMsg"
+    },
+    {
+      "decisions": [
+        "D5-10"
+      ],
+      "difference": "ROS 1 int and float parameter values use ROS 2 INTEGER and DOUBLE before checked target conversion"
+    },
+    {
+      "decisions": [
+        "D5-9"
+      ],
+      "difference": "bounded explicit QoS instead of ROS 1 queue sizes"
+    },
+    {
+      "decisions": [
+        "D5-4",
+        "D5-11"
+      ],
+      "difference": "ROS 2 Python launch and rviz_default_plugins resource syntax replace ROS 1 XML launch and RViz plugin names"
+    },
+    {
+      "decisions": [
+        "D5-7",
+        "D5-18",
+        "D5-19"
+      ],
+      "difference": "asynchronous Q=4 drop-oldest retained-result output"
+    },
+    {
+      "decisions": [
+        "D5-12",
+        "D5-15",
+        "D5-24"
+      ],
+      "difference": "Path limited to the latest 1000 poses and reset per cold session"
+    },
+    {
+      "decisions": [
+        "D5-13",
+        "D5-15",
+        "D5-20",
+        "D5-24"
+      ],
+      "difference": "PCD default interval 50 with bounded segments and new session-aware names"
+    },
+    {
+      "decisions": [
+        "D5-12",
+        "D5-20",
+        "D5-24"
+      ],
+      "difference": "streamed state and timing rows instead of process-lifetime timing history"
+    },
+    {
+      "decisions": [
+        "D5-15"
+      ],
+      "difference": "separate session output segments"
+    },
+    {
+      "decisions": [
+        "D5-17"
+      ],
+      "difference": "one read-only session-relative LiDAR begin-time field is added to FrameResult"
+    },
+    {
+      "decisions": [
+        "D5-14",
+        "D5-23"
+      ],
+      "difference": "structured throttled ROS 2 operational logging replaces incidental ROS 1 console text"
+    },
+    {
+      "decisions": [
+        "D5-31"
+      ],
+      "difference": "ROS 1 Pose6D and catkin generated surfaces are not recreated"
+    }
+  ]
+}

@@ -1,0 +1,793 @@
+{
+  "schema_version": 1,
+  "scope": "current ROS 1 observable surface used as the Phase 5 migration source",
+  "source_policy": {
+    "canonical_manifest_is_immutable": true,
+    "natural_language_log_messages_are_contract": false,
+    "algorithm_fixtures_copied": false,
+    "production_source_overrides_documented_legacy_manifest_history": true
+  },
+  "sources": [
+    {
+      "path": "test/data/sensor_frontend/ros1_interface_manifest.json",
+      "sha256": "536b0d4958ef0b21f14769160e16b84242ace51408593659fee6d4e1559dbb8d",
+      "role": "canonical ROS 1 interface inventory"
+    },
+    {
+      "path": "test/verify_ros1_interface_manifest.py",
+      "sha256": "265de2fcdc217371fbd4ce3d48eb3858906e2a658afc1e8105003df3b7975af4",
+      "role": "current production guard and deliberate post-manifest decisions"
+    },
+    {
+      "path": "src/laserMapping.cpp",
+      "sha256": "52609414dd73aa075c69fcc30172378723823c7a935194856ac5fda68c2e9159",
+      "role": "ROS 1 node, graph, gates, files, and runtime logs"
+    },
+    {
+      "path": "src/ros1/mapping_result_adapter.cpp",
+      "sha256": "974883b666fd470242fee4a3a5da409ca10e57e7d3cf0b2b939aa0b919ac6928",
+      "role": "current Odometry, TF, and point-cloud value mapping"
+    },
+    {
+      "path": "src/ros1/mid360_message_adapter.cpp",
+      "sha256": "27246d00109f52cf2dad5ced59e72c8f08968ceb334a45a3959620244e7e3d5e",
+      "role": "current Livox input conversion and rejection"
+    },
+    {
+      "path": "src/ros1/imu_message_adapter.cpp",
+      "sha256": "cd96f30270b6b55d08e22f1bc8a0dcdf327285db592f9cc601ad7f6aa18cfb3a",
+      "role": "current IMU input conversion"
+    },
+    {
+      "path": "src/ros1/runtime_paths.cpp",
+      "sha256": "e723a1293c1e0f9b196de88f3b2eed0a5c93f46e932b96f0dba8ba1f13329087",
+      "role": "runtime output-directory behavior"
+    },
+    {
+      "path": "include/fast_lio/core/fast_lio_result.hpp",
+      "sha256": "f75a15118adb34b8bf4e6beceee8ccf7447b635e395a30965dd3aa065e4b083a",
+      "role": "installed read-only result and event contract"
+    },
+    {
+      "path": "src/core/fast_lio_core_worker.cpp",
+      "sha256": "0a5473bf1ec771ef098a728e45d790f8163fa5a60314b439288070a1685408cd",
+      "role": "session anchor and public result/event generation evidence"
+    },
+    {
+      "path": "src/core/result_pool_materialization.cpp",
+      "sha256": "44a007d13d5afe8a8e725e6a8422cb830e35ccb9ea65371d517f62d7eeedefeb",
+      "role": "fields currently copied into FrameResult"
+    },
+    {
+      "path": "launch/mapping_mid360.launch",
+      "sha256": "4c5b3220683e6725b35daa29b35115233f1fc3447c36a6e9864a4bfc2e3a9de6",
+      "role": "primary launch surface"
+    },
+    {
+      "path": "launch/gdb_debug_example.launch",
+      "sha256": "c5efc6673be0af9c19774d60e82666cf76cef18cf7f120f1b85d7e65926a0ffb",
+      "role": "debug launch surface"
+    },
+    {
+      "path": "config/mid360.yaml",
+      "sha256": "edb0393a3c6ca64ce64eb615eb60bbcf58615129952eb7899197e475102814cd",
+      "role": "launch-loaded parameter values"
+    },
+    {
+      "path": "rviz_cfg/loam_livox.rviz",
+      "sha256": "cea6f0134e2b63feb5d619510823a827fd598f8b5542f42db58a4df952d89947",
+      "role": "visualization surface"
+    },
+    {
+      "path": "msg/Pose6D.msg",
+      "sha256": "91b5397207076295c2b20273552b80267e258a749ae1a932dc00f48cfc31334f",
+      "role": "generated and installed legacy message"
+    },
+    {
+      "path": "package.xml",
+      "sha256": "383a13562f8d8ea4f450c5fa53a2db2b639b123c589f767510fa4c4bf7a6d029",
+      "role": "ROS 1 package metadata"
+    },
+    {
+      "path": "CMakeLists.txt",
+      "sha256": "070ba79e46d2ea729beb26d9986f6e4daac91b992fc1b9021b0b5da3aa3efb73",
+      "role": "build and install surface"
+    }
+  ],
+  "observable_surface": {
+    "node": {
+      "package": "fast_lio",
+      "executable": "fastlio_mapping",
+      "default_name": "laserMapping",
+      "spinner": "ros::spinOnce",
+      "main_loop_rate_hz": 5000
+    },
+    "parameter_count": 32,
+    "parameter_names": [
+      "publish/path_en",
+      "publish/scan_publish_en",
+      "publish/dense_publish_en",
+      "publish/scan_bodyframe_pub_en",
+      "max_iteration",
+      "map_file_path",
+      "common/lid_topic",
+      "common/imu_topic",
+      "common/time_sync_en",
+      "common/time_offset_lidar_to_imu",
+      "common/output_directory",
+      "filter_size_corner",
+      "filter_size_surf",
+      "filter_size_map",
+      "cube_side_length",
+      "mapping/det_range",
+      "mapping/fov_degree",
+      "mapping/gyr_cov",
+      "mapping/acc_cov",
+      "mapping/b_gyr_cov",
+      "mapping/b_acc_cov",
+      "preprocess/blind",
+      "preprocess/lidar_type",
+      "preprocess/scan_line",
+      "point_filter_num",
+      "feature_extract_enable",
+      "runtime_pos_log_enable",
+      "mapping/extrinsic_est_en",
+      "pcd_save/pcd_save_en",
+      "pcd_save/interval",
+      "mapping/extrinsic_T",
+      "mapping/extrinsic_R"
+    ],
+    "topics": [
+      {
+        "direction": "subscribe",
+        "name": "/livox/lidar",
+        "name_parameter": "common/lid_topic",
+        "type": "livox_ros_driver/CustomMsg",
+        "queue_size": 200000,
+        "state": "consumed"
+      },
+      {
+        "direction": "subscribe",
+        "name": "/livox/imu",
+        "name_parameter": "common/imu_topic",
+        "type": "sensor_msgs/Imu",
+        "queue_size": 200000,
+        "state": "consumed"
+      },
+      {
+        "direction": "publish",
+        "name": "/cloud_registered",
+        "type": "sensor_msgs/PointCloud2",
+        "queue_size": 100000,
+        "frame": "camera_init",
+        "stamp": "lidar_end_time",
+        "gate": "post_downsample_stage && publish/scan_publish_en",
+        "state": "published"
+      },
+      {
+        "direction": "publish",
+        "name": "/cloud_registered_body",
+        "type": "sensor_msgs/PointCloud2",
+        "queue_size": 100000,
+        "frame": "body",
+        "stamp": "lidar_end_time",
+        "gate": "post_downsample_stage && publish/scan_publish_en && publish/scan_bodyframe_pub_en",
+        "state": "published"
+      },
+      {
+        "direction": "publish",
+        "name": "/cloud_effected",
+        "type": "sensor_msgs/PointCloud2",
+        "queue_size": 100000,
+        "frame": "camera_init",
+        "stamp": "lidar_end_time",
+        "gate": "none",
+        "state": "advertised_only_no_production_publish_call"
+      },
+      {
+        "direction": "publish",
+        "name": "/Laser_map",
+        "type": "sensor_msgs/PointCloud2",
+        "queue_size": 100000,
+        "frame": "camera_init",
+        "stamp": "lidar_end_time",
+        "gate": "none",
+        "state": "advertised_only_no_production_publish_call"
+      },
+      {
+        "direction": "publish",
+        "name": "/Odometry",
+        "type": "nav_msgs/Odometry",
+        "queue_size": 100000,
+        "frame": "camera_init",
+        "child_frame": "body",
+        "stamp": "lidar_end_time",
+        "gate": "each post_downsample_stage",
+        "state": "published"
+      },
+      {
+        "direction": "publish",
+        "name": "/path",
+        "type": "nav_msgs/Path",
+        "queue_size": 100000,
+        "frame": "camera_init",
+        "pose_stamp": "lidar_end_time",
+        "path_header_stamp": "node_start_time",
+        "gate": "publish/path_en && every tenth post_downsample_stage",
+        "state": "published"
+      }
+    ],
+    "frames": [
+      "camera_init",
+      "body"
+    ],
+    "messages": [
+      {
+        "name": "fast_lio/Pose6D",
+        "md5": "ab486e9c24704038320abf9ff59003d2",
+        "fields": [
+          "float64 offset_time",
+          "float64[3] acc",
+          "float64[3] gyr",
+          "float64[3] vel",
+          "float64[3] pos",
+          "float64[9] rot"
+        ],
+        "state": "generated_and_installed_but_runtime_unused"
+      }
+    ],
+    "dynamic_tf": {
+      "parent": "camera_init",
+      "child": "body",
+      "stamp": "lidar_end_time",
+      "translation": "current post-update position",
+      "rotation": "current post-update quaternion"
+    },
+    "point_contract": {
+      "serialized_type": "pcl::PointXYZINormal",
+      "preserved_fields": [
+        "x",
+        "y",
+        "z",
+        "intensity"
+      ],
+      "other_serialized_fields": "not a compatibility contract",
+      "cloud_registered_source": "dense ? undistorted_world : downsampled_world",
+      "cloud_registered_body_source": "undistorted_imu_body"
+    },
+    "odometry_contract": {
+      "pose": "current post-update state",
+      "covariance": "D3-11 current post-update 6x6 covariance",
+      "twist": "default-constructed zero",
+      "tf_uses_same_pose": true
+    },
+    "path_contract": {
+      "counter_source": "successful post_downsample_stage calls while path enabled",
+      "append_and_publish_period": 10,
+      "history": "unbounded process-local vector",
+      "session_reset": false
+    },
+    "pcd_contract": {
+      "source": "undistorted_world",
+      "enabled_parameter": "pcd_save/pcd_save_en",
+      "interval_parameter": "pcd_save/interval",
+      "code_and_launch_default": -1,
+      "positive_interval_file": "PCD/scans_N.pcd",
+      "normal_exit_remainder_file": "PCD/scans.pcd",
+      "format": "binary_pcd",
+      "history": "unbounded when interval is -1",
+      "session_reset": false
+    },
+    "output_root_contract": {
+      "configured_nonempty": "resolve the configured directory to an absolute root",
+      "empty_with_ROS_HOME": "$ROS_HOME/fast_lio",
+      "empty_without_ROS_HOME": "<current_working_directory>/fast_lio",
+      "created_subdirectories": [
+        "Log",
+        "PCD"
+      ],
+      "failure": "startup fails when the root or either subdirectory cannot be prepared"
+    },
+    "launch_and_rviz": {
+      "launch_files": [
+        "launch/mapping_mid360.launch",
+        "launch/gdb_debug_example.launch"
+      ],
+      "loaded_config": "config/mid360.yaml",
+      "mapping_launch_arguments": {
+        "rviz": true,
+        "launch_prefix": ""
+      },
+      "mapping_launch_nodes": [
+        "fast_lio/fastlio_mapping as laserMapping",
+        "rviz/rviz as rviz when rviz=true"
+      ],
+      "gdb_launch": "includes mapping_mid360.launch with rviz=false and launch_prefix='gdb -ex run --args'",
+      "rviz_file": "rviz_cfg/loam_livox.rviz",
+      "rviz_fixed_frame": "camera_init",
+      "rviz_application_topics": [
+        "/cloud_registered",
+        "/cloud_effected",
+        "/Laser_map",
+        "/Odometry",
+        "/path"
+      ],
+      "rviz_advertised_only_topics_are_disabled": true
+    },
+    "install_kinds": [
+      "fastlio_mapping executable",
+      "core libraries and public headers",
+      "config directory",
+      "launch directory",
+      "rviz_cfg directory",
+      "package metadata",
+      "Pose6D definition and generated bindings",
+      "catkin pkg-config and CMake metadata"
+    ]
+  },
+  "production_state_exceptions": {
+    "read_but_unused_parameters": [
+      "map_file_path",
+      "filter_size_corner"
+    ],
+    "generated_installed_but_runtime_unused_messages": [
+      "fast_lio/Pose6D"
+    ],
+    "advertised_without_data": [
+      "/cloud_effected",
+      "/Laser_map"
+    ],
+    "historical_files": [
+      {
+        "path": "Log/mat_pre.txt",
+        "state": "opened at startup and receives pre-update state rows"
+      },
+      {
+        "path": "Log/mat_out.txt",
+        "state": "opened at startup and receives post-update rows only when runtime_pos_log_enable"
+      },
+      {
+        "path": "Log/dbg.txt",
+        "state": "opened at startup but remains empty"
+      },
+      {
+        "path": "Log/pos_log.txt",
+        "state": "created and written only when runtime_pos_log_enable"
+      },
+      {
+        "path": "Log/fast_lio_time_log.csv",
+        "state": "created on normal exit from in-memory timing history only when runtime_pos_log_enable"
+      },
+      {
+        "path": "Log/imu.txt",
+        "state": "legacy artifact removed by D2-9; never created by current production"
+      }
+    ],
+    "canonical_manifest_post_freeze_override": {
+      "field": "/Odometry pose covariance timing",
+      "manifest_history": "previous successful frame",
+      "current_production": "current post-update covariance",
+      "decision": "D3-11",
+      "guarded_by": "test/verify_ros1_interface_manifest.py"
+    }
+  },
+  "result_recoverability": {
+    "overall": "one minimal read-only timing gap; no algorithm or mutable-core access required",
+    "items": [
+      {
+        "output": "/cloud_registered",
+        "public_fields": [
+          "lidar_end_time_seconds",
+          "undistorted_world",
+          "downsampled_world"
+        ],
+        "adapter_owned_inputs": [
+          "publish/scan_publish_en",
+          "publish/dense_publish_en",
+          "camera_init"
+        ],
+        "status": "recoverable_without_core_change"
+      },
+      {
+        "output": "/cloud_registered_body",
+        "public_fields": [
+          "lidar_end_time_seconds",
+          "undistorted_imu_body"
+        ],
+        "adapter_owned_inputs": [
+          "publish/scan_publish_en",
+          "publish/scan_bodyframe_pub_en",
+          "body"
+        ],
+        "status": "recoverable_without_core_change"
+      },
+      {
+        "output": "/cloud_effected and /Laser_map",
+        "public_fields": [],
+        "adapter_owned_inputs": [
+          "publisher declarations only"
+        ],
+        "status": "recoverable_without_core_change_no_payload_expected"
+      },
+      {
+        "output": "/Odometry and camera_init->body TF",
+        "public_fields": [
+          "lidar_end_time_seconds",
+          "post_update_state",
+          "current_odometry_covariance"
+        ],
+        "adapter_owned_inputs": [
+          "frame names",
+          "zero twist"
+        ],
+        "status": "recoverable_without_core_change"
+      },
+      {
+        "output": "/path",
+        "public_fields": [
+          "session_id",
+          "lidar_end_time_seconds",
+          "post_update_state"
+        ],
+        "adapter_owned_inputs": [
+          "retained-result counter",
+          "ten-frame gate",
+          "bounded history",
+          "node-start header stamp"
+        ],
+        "status": "recoverable_without_core_change"
+      },
+      {
+        "output": "PCD segments",
+        "public_fields": [
+          "session_id",
+          "undistorted_world"
+        ],
+        "adapter_owned_inputs": [
+          "retained-result counter",
+          "segment index",
+          "bounded frame and point budgets",
+          "runtime path"
+        ],
+        "status": "recoverable_without_core_change"
+      },
+      {
+        "output": "timing, map statistics, and post-update state values",
+        "public_fields": [
+          "session_id",
+          "lidar_begin_time_seconds",
+          "pre_update_state",
+          "post_update_state",
+          "statistics",
+          "timings"
+        ],
+        "adapter_owned_inputs": [
+          "retained-result counters and streaming averages",
+          "previous retained post-update Euler for the next mat_pre row"
+        ],
+        "status": "recoverable_without_core_change_except_relative_time_anchor"
+      },
+      {
+        "output": "legacy session-relative time column in mat_pre, mat_out, and pos_log",
+        "public_fields": [
+          "session_id",
+          "lidar_begin_time_seconds"
+        ],
+        "missing_value": "begin time of the first ready LiDAR group skipped when a session anchor is committed",
+        "why_not_derivable": "the skipped anchor group produces no FrameResult and SessionStarted carries only session_id",
+        "minimal_read_only_candidate": "one session-relative LiDAR begin time value on FrameResult",
+        "status": "requires_D5_17_minimal_read_only_contract_test_before_production_change"
+      },
+      {
+        "output": "session, initialization, continuity, and terminal diagnostics",
+        "public_fields": [
+          "SessionStarted",
+          "SessionInterrupted",
+          "ImuInitializationCompleted",
+          "TerminalFault",
+          "CoreState counters"
+        ],
+        "adapter_owned_inputs": [
+          "input adapter outcomes",
+          "caller queue diagnostics"
+        ],
+        "status": "recoverable_without_core_change"
+      }
+    ]
+  },
+  "logging_inventory": {
+    "policy": {
+      "reason_tokens_below_are_fixture_identifiers": true,
+      "current_natural_language_is_not_frozen": true,
+      "ros1_throttle_macros_present": false,
+      "ros1_once_macros_present": false
+    },
+    "events": [
+      {
+        "reason": "signal_caught",
+        "trigger": "process signal handler invoked",
+        "level": "WARN",
+        "sink": "ROS console",
+        "frequency": "per signal",
+        "session_reset": false
+      },
+      {
+        "reason": "livox_point_count_mismatch",
+        "trigger": "CustomMsg.point_num differs from points.size",
+        "level": "ERROR",
+        "sink": "ROS console",
+        "frequency": "per rejected message",
+        "session_reset": false
+      },
+      {
+        "reason": "lidar_input_rejected",
+        "trigger": "core frontend rejects a LiDAR frame",
+        "level": "ERROR",
+        "sink": "ROS console",
+        "frequency": "per rejection",
+        "session_reset": false
+      },
+      {
+        "reason": "lidar_capacity_eviction",
+        "trigger": "accepted LiDAR push evicts the oldest queued frame",
+        "level": "WARN",
+        "sink": "ROS console",
+        "frequency": "per eviction result",
+        "session_reset": false
+      },
+      {
+        "reason": "lidar_imu_time_difference",
+        "trigger": "frontend returns a sensor-time-difference warning",
+        "level": "plain",
+        "sink": "stdout",
+        "frequency": "per warning result",
+        "session_reset": false
+      },
+      {
+        "reason": "lidar_raw_time_rollback",
+        "trigger": "frontend reports LiDAR raw timestamp rollback",
+        "level": "ERROR",
+        "sink": "ROS console",
+        "frequency": "per transition",
+        "session_reset": false
+      },
+      {
+        "reason": "self_sync_established",
+        "trigger": "frontend establishes self synchronization",
+        "level": "plain",
+        "sink": "stdout",
+        "frequency": "per transition",
+        "session_reset": false
+      },
+      {
+        "reason": "imu_input_rejected",
+        "trigger": "core frontend rejects an IMU sample",
+        "level": "WARN",
+        "sink": "ROS console",
+        "frequency": "per rejection",
+        "session_reset": false
+      },
+      {
+        "reason": "imu_raw_time_rollback",
+        "trigger": "frontend reports IMU raw timestamp rollback",
+        "level": "WARN",
+        "sink": "ROS console",
+        "frequency": "per transition",
+        "session_reset": false
+      },
+      {
+        "reason": "imu_raw_time_gap",
+        "trigger": "frontend reports an IMU raw-time gap",
+        "level": "WARN",
+        "sink": "ROS console",
+        "frequency": "per transition",
+        "session_reset": false
+      },
+      {
+        "reason": "imu_capacity",
+        "trigger": "frontend reports IMU capacity discontinuity",
+        "level": "WARN",
+        "sink": "ROS console",
+        "frequency": "per transition",
+        "session_reset": false
+      },
+      {
+        "reason": "imu_non_finite",
+        "trigger": "IMU adapter rejects non-finite input",
+        "level": "WARN",
+        "sink": "ROS console",
+        "frequency": "per rejected message",
+        "session_reset": false
+      },
+      {
+        "reason": "no_effective_points",
+        "trigger": "mapping result reports one no-effective-point diagnostic",
+        "level": "WARN",
+        "sink": "ROS console",
+        "frequency": "once per reported diagnostic count",
+        "session_reset": true
+      },
+      {
+        "reason": "empty_or_too_few_scan",
+        "trigger": "mapping status is empty scan or too few points",
+        "level": "WARN",
+        "sink": "ROS console",
+        "frequency": "per skipped scan",
+        "session_reset": true
+      },
+      {
+        "reason": "imu_initialization_completed",
+        "trigger": "mapping reports initialization completion",
+        "level": "INFO",
+        "sink": "ROS console",
+        "frequency": "once per estimation session",
+        "session_reset": true
+      },
+      {
+        "reason": "output_directory_resolved",
+        "trigger": "runtime output directories are prepared",
+        "level": "INFO",
+        "sink": "ROS console",
+        "frequency": "once at startup",
+        "session_reset": false
+      },
+      {
+        "reason": "unsupported_lidar_type",
+        "trigger": "preprocess/lidar_type is not Mid-360 value 1",
+        "level": "FATAL",
+        "sink": "ROS console",
+        "frequency": "once on the failing startup path",
+        "session_reset": false
+      },
+      {
+        "reason": "invalid_preprocess_configuration",
+        "trigger": "Mid-360 preprocessor configuration construction throws invalid_argument",
+        "level": "FATAL",
+        "sink": "ROS console",
+        "frequency": "once on the failing startup path",
+        "session_reset": false
+      },
+      {
+        "reason": "output_directory_failed",
+        "trigger": "runtime output path preparation throws runtime_error",
+        "level": "FATAL",
+        "sink": "ROS console",
+        "frequency": "once on the failing startup path",
+        "session_reset": false
+      },
+      {
+        "reason": "invalid_mapping_configuration",
+        "trigger": "mapping configuration construction throws invalid_argument",
+        "level": "FATAL",
+        "sink": "ROS console",
+        "frequency": "once on the failing startup path",
+        "session_reset": false
+      },
+      {
+        "reason": "runtime_position_log_open_failed",
+        "trigger": "enabled Log/pos_log.txt cannot be opened",
+        "level": "FATAL",
+        "sink": "ROS console",
+        "frequency": "once on the failing startup path",
+        "session_reset": false
+      },
+      {
+        "reason": "required_debug_logs_open_failed",
+        "trigger": "mat_pre, mat_out, or dbg stream cannot be opened",
+        "level": "FATAL",
+        "sink": "ROS console",
+        "frequency": "once on the failing startup path",
+        "session_reset": false
+      },
+      {
+        "reason": "frontend_epoch_coordination_fault",
+        "trigger": "post-spin epoch coordination returns fault-latched",
+        "level": "FATAL",
+        "sink": "ROS console",
+        "frequency": "once before process shutdown",
+        "session_reset": false
+      },
+      {
+        "reason": "frontend_measurement_fault",
+        "trigger": "measurement coordination returns fault-latched",
+        "level": "FATAL",
+        "sink": "ROS console",
+        "frequency": "once before process shutdown",
+        "session_reset": false
+      },
+      {
+        "reason": "mapping_engine_fault",
+        "trigger": "mapping result coordination returns fault-latched",
+        "level": "FATAL",
+        "sink": "ROS console",
+        "frequency": "once before process shutdown",
+        "session_reset": false
+      },
+      {
+        "reason": "invalid_mapping_success_result",
+        "trigger": "successful mapping result lacks required states/output eligibility or exceeds stage capacity",
+        "level": "FATAL",
+        "sink": "ROS console",
+        "frequency": "once before process shutdown",
+        "session_reset": false
+      },
+      {
+        "reason": "invalid_mapping_stage_sequence",
+        "trigger": "logical stages are duplicated, out of range, incomplete, or ordered before map commit",
+        "level": "FATAL",
+        "sink": "ROS console",
+        "frequency": "once before process shutdown",
+        "session_reset": false
+      },
+      {
+        "reason": "pcd_segment_saved",
+        "trigger": "PCL binary writer succeeds for an interval or final segment",
+        "level": "plain",
+        "sink": "stdout",
+        "frequency": "per successful write",
+        "session_reset": false
+      },
+      {
+        "reason": "pcd_write_failed",
+        "trigger": "PCL binary writer returns nonzero for an interval or final segment",
+        "level": "ERROR",
+        "sink": "ROS console",
+        "frequency": "per failed write",
+        "session_reset": false
+      },
+      {
+        "reason": "mapping_frame_timing",
+        "trigger": "a successful post-downsample result is retained while runtime_pos_log_enable is true",
+        "level": "plain",
+        "sink": "stdout",
+        "frequency": "per eligible result",
+        "session_reset": false
+      },
+      {
+        "reason": "timing_log_open_failed",
+        "trigger": "normal-exit timing CSV cannot be opened",
+        "level": "ERROR",
+        "sink": "ROS console",
+        "frequency": "once at normal exit",
+        "session_reset": false
+      }
+    ],
+    "file_sinks": [
+      {
+        "reason": "pre_update_state_row",
+        "trigger": "eligible mapping result reaches pre-update log stage",
+        "sink": "Log/mat_pre.txt",
+        "frequency": "per eligible result",
+        "session_reset": "relative-time anchor resets; file does not"
+      },
+      {
+        "reason": "post_update_state_row",
+        "trigger": "eligible result reaches statistics stage and runtime_pos_log_enable is true",
+        "sink": "Log/mat_out.txt",
+        "frequency": "per eligible result",
+        "session_reset": "relative-time anchor resets; file and averages do not"
+      },
+      {
+        "reason": "position_state_row",
+        "trigger": "eligible result reaches statistics stage and runtime_pos_log_enable is true",
+        "sink": "Log/pos_log.txt",
+        "frequency": "per eligible result with immediate fflush",
+        "session_reset": "relative-time anchor resets; file does not"
+      },
+      {
+        "reason": "timing_csv_rows",
+        "trigger": "normal exit while runtime_pos_log_enable is true",
+        "sink": "Log/fast_lio_time_log.csv",
+        "frequency": "one header plus all process-lifetime in-memory records",
+        "session_reset": false
+      },
+      {
+        "reason": "legacy_empty_debug_file",
+        "trigger": "node startup",
+        "sink": "Log/dbg.txt",
+        "frequency": "opened once and never written",
+        "session_reset": false
+      }
+    ]
+  }
+}

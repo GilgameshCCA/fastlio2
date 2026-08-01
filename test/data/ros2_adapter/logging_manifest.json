@@ -1,0 +1,337 @@
+{
+  "schema_version": 1,
+  "contract": {
+    "message_text_frozen": false,
+    "reason_token_frozen": true,
+    "runtime_owner": "output thread",
+    "pre_output_thread_owner": "node construction or main thread",
+    "forbidden_callers": [
+      "ROS message input callback",
+      "DDS subscription event callback",
+      "core result callback",
+      "core control-event callback"
+    ],
+    "throttle_clock": "steady clock owned by output thread",
+    "terminal_rule": "after a terminal source or cancellation is selected, pending diagnostics enter the terminal snapshot and do not call a log sink",
+    "first_fault_rule": "never replace an accepted TerminalFault, AdapterFault, or committed consumer-fault primary reason with a later log, lifecycle, or final-flush failure",
+    "log_sink_failure_rule": "record the log-sink failure in the terminal snapshot without recursively invoking runtime_sink_failed on the same log sink",
+    "retry_rule": "no log sink retry and no continue-after-disable behavior"
+  },
+  "events": [
+    {
+      "reason": "configuration_invalid",
+      "trigger_source": "node configuration validation",
+      "trigger": "any non-PCD startup parameter or core configuration is invalid",
+      "level": "FATAL",
+      "emission": "once_per_process",
+      "sink": "rclcpp",
+      "thread": "construction",
+      "session_reset": false
+    },
+    {
+      "reason": "pcd_interval_out_of_range",
+      "trigger_source": "node configuration validation",
+      "trigger": "pcd_save/interval is outside inclusive range [1,100]",
+      "level": "FATAL",
+      "emission": "once_per_process",
+      "sink": "rclcpp",
+      "thread": "construction",
+      "session_reset": false
+    },
+    {
+      "reason": "output_directory_failed",
+      "trigger_source": "runtime output construction",
+      "trigger": "required output directory or initial stream cannot be prepared",
+      "level": "FATAL",
+      "emission": "once_per_process",
+      "sink": "rclcpp",
+      "thread": "construction",
+      "session_reset": false
+    },
+    {
+      "reason": "core_start_failed",
+      "trigger_source": "FastLioCore start result",
+      "trigger": "core startup does not commit Running",
+      "level": "FATAL",
+      "emission": "once_per_process",
+      "sink": "rclcpp",
+      "thread": "construction",
+      "session_reset": false
+    },
+    {
+      "reason": "startup_complete",
+      "trigger_source": "first InputDiagnostics snapshot after node readiness",
+      "trigger": "configuration, output thread, core, subscriptions, publishers, and resources are ready",
+      "level": "INFO",
+      "emission": "once_per_process",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": false
+    },
+    {
+      "reason": "dds_loss_unknown",
+      "trigger_source": "first InputDiagnostics snapshot with frozen DDS evidence",
+      "trigger": "each input topic is initialized with unknown DDS message-loss evidence and no event callback",
+      "level": "INFO",
+      "emission": "once_per_process_per_topic",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": false
+    },
+    {
+      "reason": "input_adapter_rejected",
+      "trigger_source": "InputDiagnostics snapshot",
+      "trigger": "LiDAR or IMU conversion rejects a message",
+      "level": "WARN",
+      "emission": "throttle",
+      "throttle_key": "input_adapter_rejected:<sensor>",
+      "throttle_period_ms": 1000,
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": true
+    },
+    {
+      "reason": "core_input_not_accepted",
+      "trigger_source": "InputDiagnostics snapshot",
+      "trigger": "core returns a non-accepted InputStatus for LiDAR, IMU, or discontinuity",
+      "level": "WARN",
+      "emission": "throttle",
+      "throttle_key": "core_input_not_accepted:<sensor>:<status>",
+      "throttle_period_ms": 1000,
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": true
+    },
+    {
+      "reason": "input_reason_overwritten",
+      "trigger_source": "InputDiagnostics snapshot",
+      "trigger": "pending latest-reason overwrite count increases",
+      "level": "WARN",
+      "emission": "throttle",
+      "throttle_key": "input_reason_overwritten",
+      "throttle_period_ms": 5000,
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": true
+    },
+    {
+      "reason": "input_delivery_gap",
+      "trigger_source": "InputDiagnostics snapshot",
+      "trigger": "end-to-end sequence gap increases for an input topic",
+      "level": "WARN",
+      "emission": "throttle",
+      "throttle_key": "input_delivery_gap:<sensor>",
+      "throttle_period_ms": 5000,
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": true,
+      "must_not_label_as": "DDS message loss"
+    },
+    {
+      "reason": "result_pool_exhausted",
+      "trigger_source": "core output counters observed by output thread",
+      "trigger": "pool-exhausted result count increases",
+      "level": "WARN",
+      "emission": "throttle",
+      "throttle_key": "result_pool_exhausted",
+      "throttle_period_ms": 1000,
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": true
+    },
+    {
+      "reason": "caller_result_dropped",
+      "trigger_source": "output-channel result counters",
+      "trigger": "Q=4 drops the oldest retained result",
+      "level": "WARN",
+      "emission": "throttle",
+      "throttle_key": "caller_result_dropped",
+      "throttle_period_ms": 1000,
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": true
+    },
+    {
+      "reason": "output_queue_at_capacity",
+      "trigger_source": "output-channel result high watermark",
+      "trigger": "result queue high watermark first reaches Q=4 in a session",
+      "level": "WARN",
+      "emission": "once_per_session",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": true
+    },
+    {
+      "reason": "session_started",
+      "trigger_source": "SessionStarted",
+      "trigger": "ordered control event is consumed",
+      "level": "INFO",
+      "emission": "once_per_session",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": true
+    },
+    {
+      "reason": "session_interrupted",
+      "trigger_source": "SessionInterrupted",
+      "trigger": "ordered old-to-new cold-session transition is consumed",
+      "level": "WARN",
+      "emission": "every_event",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": true
+    },
+    {
+      "reason": "imu_initialization_completed",
+      "trigger_source": "ImuInitializationCompleted",
+      "trigger": "ordered initialization event is consumed",
+      "level": "INFO",
+      "emission": "once_per_session",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": true
+    },
+    {
+      "reason": "no_effective_points",
+      "trigger_source": "FrameResult statistics",
+      "trigger": "no_effective_point_diagnostic_count is nonzero",
+      "level": "WARN",
+      "emission": "throttle",
+      "throttle_key": "no_effective_points",
+      "throttle_period_ms": 1000,
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": true
+    },
+    {
+      "reason": "frame_timing_quality",
+      "trigger_source": "FrameResult timing and statistics",
+      "trigger": "a retained result reaches the frame-log sink",
+      "level": "DEBUG",
+      "emission": "every_retained_result",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": true
+    },
+    {
+      "reason": "map_statistics",
+      "trigger_source": "FrameResult statistics",
+      "trigger": "a retained result reaches the frame-log sink",
+      "level": "DEBUG",
+      "emission": "every_retained_result",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": true
+    },
+    {
+      "reason": "pcd_segment_saved",
+      "trigger_source": "runtime PCD sink",
+      "trigger": "one nonempty bounded segment is written and flushed",
+      "level": "INFO",
+      "emission": "every_segment",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": true
+    },
+    {
+      "reason": "pcd_frame_point_limit",
+      "trigger_source": "runtime PCD sink",
+      "trigger": "one retained frame exceeds 1000000 points",
+      "level": "ERROR",
+      "emission": "once_per_terminal_path",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": false
+    },
+    {
+      "reason": "pcd_write_failed",
+      "trigger_source": "runtime PCD sink",
+      "trigger": "PCD open, write, or flush fails",
+      "level": "ERROR",
+      "emission": "once_per_terminal_path",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": false
+    },
+    {
+      "reason": "runtime_sink_failed",
+      "trigger_source": "result, event, diagnostic, or lifecycle sink",
+      "trigger": "non-PCD conversion, publish, state, timing, or final flush sink fails; a log-sink failure is snapshot-only",
+      "level": "ERROR",
+      "emission": "once_per_terminal_path",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": false
+    },
+    {
+      "reason": "event_fifo_overflow",
+      "trigger_source": "producer AdapterFault latch",
+      "trigger": "a ninth unconsumed control event cannot enter FIFO=8",
+      "level": "FATAL",
+      "emission": "once_per_process",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": false
+    },
+    {
+      "reason": "adapter_fault",
+      "trigger_source": "producer AdapterFault latch",
+      "trigger": "the first non-event producer-side adapter fault is consumed",
+      "level": "FATAL",
+      "emission": "once_per_process",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": false
+    },
+    {
+      "reason": "core_terminal_fault",
+      "trigger_source": "TerminalFault",
+      "trigger": "ordered terminal core event is consumed",
+      "level": "FATAL",
+      "emission": "once_per_process",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": false
+    },
+    {
+      "reason": "session_summary",
+      "trigger_source": "SessionInterrupted or terminal lifecycle",
+      "trigger": "a session closes after its required PCD and runtime-file flushes",
+      "level": "INFO",
+      "emission": "once_per_session",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": true
+    },
+    {
+      "reason": "node_requested_shutdown",
+      "trigger_source": "node shutdown latch",
+      "trigger": "output thread observes node_shutdown_requested",
+      "level": "INFO",
+      "emission": "once_per_process",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": false
+    },
+    {
+      "reason": "external_context_shutdown",
+      "trigger_source": "ROS context validity",
+      "trigger": "context is invalid while node_shutdown_requested remains false",
+      "level": "WARN",
+      "emission": "once_per_process",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": false
+    },
+    {
+      "reason": "shutdown_complete",
+      "trigger_source": "node lifecycle",
+      "trigger": "all required final flushes completed immediately before the output thread returns",
+      "level": "INFO",
+      "emission": "once_per_process",
+      "sink": "rclcpp",
+      "thread": "output",
+      "session_reset": false
+    }
+  ]
+}

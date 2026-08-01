@@ -1,0 +1,471 @@
+{
+  "schema_version": 1,
+  "capacities": {
+    "caller_result_queue": 4,
+    "caller_result_queue_handle_bytes": 96,
+    "core_result_slots": 6,
+    "control_event_fifo": 8,
+    "core_pending_event_burst": 2,
+    "producer_fault_slots": 1,
+    "pending_diagnostic_reason_slots": 1,
+    "path_poses": 1000,
+    "pcd_segment_frames": 100,
+    "pcd_segment_points": 1000000,
+    "shutdown_application_work_units": 15
+  },
+  "shutdown_work_unit_breakdown": {
+    "in_flight": 1,
+    "queued_results": 4,
+    "queued_events": 8,
+    "producer_fault": 1,
+    "merged_diagnostic_snapshot": 1
+  },
+  "ordered_sources": [
+    "result",
+    "control_event",
+    "producer_fault"
+  ],
+  "unordered_sources": [
+    "input_diagnostics",
+    "lifecycle"
+  ],
+  "sequence_contract": {
+    "allocation": "one monotonic delivery_sequence under the output-channel lock for each accepted ordered source",
+    "selection": "consume the smallest available delivery_sequence across result, event, and producer-fault heads",
+    "dropped_result": "release its lease, increment caller drop counters, and leave a diagnostic sequence gap",
+    "diagnostic_service": "only when no ordered candidate exists; take at most one merged dirty snapshot per service opportunity",
+    "diagnostic_recheck": "after any nonterminal ordered completion, reacquire the lock and abandon that service opportunity if an ordered candidate exists",
+    "diagnostic_selection_linearization": "after a dirty snapshot is selected under the lock, an ordered source accepted later waits behind that in-flight diagnostic",
+    "terminal_behavior": "pending diagnostics join the terminal snapshot and never call the diagnostic log sink"
+  },
+  "result_side_effects": {
+    "conversion_stage": "perform all enabled message and file-row preparation before sink bit 0; conversion has no external side effect",
+    "mask_width": 11,
+    "ordered_sinks": [
+      {
+        "bit": 0,
+        "name": "odometry_publish",
+        "gate": "always"
+      },
+      {
+        "bit": 1,
+        "name": "tf_publish",
+        "gate": "always"
+      },
+      {
+        "bit": 2,
+        "name": "cloud_registered_publish",
+        "gate": "publish/scan_publish_en"
+      },
+      {
+        "bit": 3,
+        "name": "cloud_registered_body_publish",
+        "gate": "publish/scan_publish_en && publish/scan_bodyframe_pub_en"
+      },
+      {
+        "bit": 4,
+        "name": "path_publish_commit",
+        "gate": "publish/path_en && retained_result_index % 10 == 0"
+      },
+      {
+        "bit": 5,
+        "name": "pcd_append_or_segment_write_commit",
+        "gate": "pcd_save/pcd_save_en"
+      },
+      {
+        "bit": 6,
+        "name": "pre_state_write",
+        "gate": "always"
+      },
+      {
+        "bit": 7,
+        "name": "post_state_write",
+        "gate": "runtime_pos_log_enable"
+      },
+      {
+        "bit": 8,
+        "name": "position_write",
+        "gate": "runtime_pos_log_enable"
+      },
+      {
+        "bit": 9,
+        "name": "timing_write",
+        "gate": "runtime_pos_log_enable"
+      },
+      {
+        "bit": 10,
+        "name": "frame_log",
+        "gate": "always"
+      }
+    ],
+    "disabled_sink_mask_rule": "a gated-off sink is skipped, not completed or failed",
+    "completion_rule": "commit each sink-local counter or buffer only after that sink completes; never roll back an earlier completed sink",
+    "fault_rule": "on first failure at source sequence S, stop the current and later sinks, close all inputs, release all not-started ordered sources with sequence greater than S, and do not retry",
+    "partial_output_rule": "true exactly when completed_mask is nonzero",
+    "incomplete_side_effect_rule": "true for a failed sink entered before failure could prove zero external effect; false for conversion failure before bit 0"
+  },
+  "event_side_effects": {
+    "SessionStarted": [
+      "session_state_reset_commit",
+      "session_started_log"
+    ],
+    "SessionInterrupted": [
+      "pcd_segment_flush",
+      "runtime_files_flush",
+      "session_summary_log",
+      "session_state_close_commit"
+    ],
+    "ImuInitializationCompleted": [
+      "imu_initialization_log"
+    ],
+    "TerminalFault": [
+      "terminal_fault_log"
+    ],
+    "AdapterFault": [
+      "adapter_fault_log"
+    ],
+    "fault_rule": "an event or producer-fault log/flush failure is secondary to the source fault when the source already carries the termination reason"
+  },
+  "unordered_side_effects": {
+    "InputDiagnostics": [
+      "input_diagnostics_log"
+    ],
+    "lifecycle_shutdown": [
+      "pcd_final_flush",
+      "runtime_files_final_flush",
+      "shutdown_log"
+    ],
+    "fault_watermark": "last_completed_delivery_sequence or null when no ordered source completed",
+    "accepted_fault_rule": "the smallest accepted but unconsumed TerminalFault or AdapterFault remains primary; unordered sink failure becomes secondary",
+    "release_rule": "release and classify every not-started item after the frozen watermark; null releases all not-started items"
+  },
+  "retained_result_clock": {
+    "advances_for": "caller-Q retained results selected for consumption",
+    "does_not_advance_for": [
+      "caller-Q dropped results",
+      "core pool-exhausted results"
+    ],
+    "drives": [
+      "Path tenth-result gate",
+      "PCD interval and segment counts",
+      "timing and state rows",
+      "runtime and session statistics"
+    ],
+    "session_reset": [
+      "session retained count",
+      "session caller-drop count",
+      "Path history and gate",
+      "PCD frame and point counts",
+      "timing averages"
+    ],
+    "process_persistent": [
+      "delivery_sequence",
+      "process input counts",
+      "process core-pool drops",
+      "process caller-Q drops"
+    ]
+  },
+  "input_diagnostics": {
+    "initial_state": "dirty generation 1 after node readiness with both DDS evidence values set to unknown",
+    "counter_groups": {
+      "lidar_adapter_outcome": [
+        "accepted",
+        "point_count_mismatch",
+        "non_finite_timestamp",
+        "non_finite_point_coordinate"
+      ],
+      "imu_adapter_outcome": [
+        "accepted",
+        "non_finite_timestamp",
+        "non_finite_specific_force",
+        "non_finite_angular_velocity"
+      ],
+      "lidar_core_input_status": [
+        "accepted",
+        "rejected",
+        "transitioning",
+        "not_running",
+        "stopped",
+        "terminal"
+      ],
+      "imu_core_input_status": [
+        "accepted",
+        "rejected",
+        "transitioning",
+        "not_running",
+        "stopped",
+        "terminal"
+      ],
+      "discontinuity_core_input_status": [
+        "accepted",
+        "rejected",
+        "transitioning",
+        "not_running",
+        "stopped",
+        "terminal"
+      ]
+    },
+    "numeric_fields": [
+      "lidar_delivery_gap",
+      "imu_delivery_gap",
+      "overwritten_reason_count",
+      "snapshot_generation"
+    ],
+    "pending_reason_set": [
+      "lidar_point_count_mismatch",
+      "lidar_non_finite_timestamp",
+      "lidar_non_finite_point_coordinate",
+      "imu_non_finite_timestamp",
+      "imu_non_finite_specific_force",
+      "imu_non_finite_angular_velocity",
+      "lidar_core_input_not_accepted",
+      "imu_core_input_not_accepted",
+      "discontinuity_core_input_not_accepted",
+      "lidar_delivery_gap",
+      "imu_delivery_gap"
+    ],
+    "pending_reason_slots": 1,
+    "overwrite": "replace the pending latest reason and increment overwritten_reason_count",
+    "dirty_generation": "taking a snapshot clears only the current generation; an update during processing creates a new dirty generation and wakeup",
+    "closed_update": "return false without mutation or wakeup",
+    "dds_loss": {
+      "lidar": "unknown",
+      "imu": "unknown",
+      "message_lost_callbacks": "unwired",
+      "delivery_gap": "separate numeric counters and never relabeled as DDS loss"
+    }
+  },
+  "shutdown": {
+    "normal_order": [
+      "release-store node_shutdown_requested",
+      "stop accepting ROS input",
+      "core.stop",
+      "close output-channel entries",
+      "drain or release and join output thread",
+      "final file flush",
+      "invalidate context if node owns that action"
+    ],
+    "publish_checks": "check latch and context before publish, then recheck both after return or exception",
+    "node_requested": "latch observed true classifies cancellation as node_requested",
+    "external_context": "context invalid while latch remains false classifies cancellation as external_context",
+    "consumer_fault": "publish exception while latch false and context valid",
+    "latch_memory_order": "release store by node and acquire load by output thread",
+    "idempotent_destructor": true,
+    "wall_clock_bound_claimed": false
+  },
+  "deterministic_cases": [
+    {
+      "name": "result_queue_drop_oldest",
+      "input_sequences": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "retained_sequences": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "released_dropped_sequences": [
+        1
+      ],
+      "caller_drop_count": 1,
+      "high_watermark": 4
+    },
+    {
+      "name": "three_head_global_order",
+      "result_sequences": [
+        2,
+        6
+      ],
+      "event_sequences": [
+        1,
+        5
+      ],
+      "producer_fault_sequence": 4,
+      "consumed_sequences": [
+        1,
+        2,
+        4
+      ],
+      "released_sequences": [
+        5,
+        6
+      ],
+      "primary_termination": "producer_fault@4"
+    },
+    {
+      "name": "event_fifo_overflow",
+      "accepted_event_count": 8,
+      "ninth_event_accepted": false,
+      "producer_fault": "event_fifo_overflow",
+      "entries_closed": true,
+      "secondary_fault_count_after_first": 0
+    },
+    {
+      "name": "diagnostic_waits_for_ordered_idle",
+      "ordered_sequences": [
+        10,
+        11,
+        12
+      ],
+      "diagnostic_dirty_before_consumption": true,
+      "consumption": [
+        "ordered@10",
+        "ordered@11",
+        "ordered@12",
+        "one_merged_diagnostic_snapshot"
+      ]
+    },
+    {
+      "name": "diagnostic_dirty_generation",
+      "first_snapshot_generation": 7,
+      "update_during_sink_generation": 8,
+      "dirty_after_first_sink": true,
+      "next_snapshot_generation": 8
+    },
+    {
+      "name": "ordered_arrives_after_diagnostic_selection",
+      "diagnostic_generation_selected": 9,
+      "ordered_sequence_accepted_after_selection": 13,
+      "consumption": [
+        "diagnostic_generation@9",
+        "ordered@13"
+      ]
+    },
+    {
+      "name": "result_pcd_consumer_fault",
+      "source_sequence": 5,
+      "failed_sink": "pcd_append_or_segment_write_commit",
+      "completed_mask": 31,
+      "failed_mask": 32,
+      "skipped_after_fault_mask": 1984,
+      "partial_output": true,
+      "consumer_faulted": true,
+      "fully_consumed": false,
+      "incomplete_sink_side_effect_possible": true,
+      "later_sources_released": [
+        "result@6",
+        "control_event@7"
+      ],
+      "released_counts": {
+        "results": 1,
+        "control_events": 1,
+        "producer_faults": 0
+      }
+    },
+    {
+      "name": "result_conversion_fault",
+      "source_sequence": 5,
+      "failed_stage": "conversion",
+      "completed_mask": 0,
+      "failed_mask": 0,
+      "skipped_after_fault_mask": 2047,
+      "partial_output": false,
+      "incomplete_sink_side_effect_possible": false
+    },
+    {
+      "name": "first_diagnostic_sink_fault",
+      "last_completed_delivery_sequence": null,
+      "primary_termination": "input_diagnostics_log_failed",
+      "queued_sources": [
+        "result@1",
+        "control_event@2"
+      ],
+      "release_all_not_started": true,
+      "released_counts": {
+        "results": 1,
+        "control_events": 1,
+        "producer_faults": 0
+      }
+    },
+    {
+      "name": "accepted_fault_preserved_during_diagnostic_failure",
+      "last_completed_delivery_sequence": 12,
+      "accepted_fault": "terminal_fault@13",
+      "unordered_failure": "input_diagnostics_log_failed",
+      "primary_termination": "terminal_fault@13",
+      "secondary_termination": "input_diagnostics_log_failed",
+      "accepted_fault_released": true,
+      "released_counts": {
+        "results": 0,
+        "control_events": 1,
+        "producer_faults": 0
+      }
+    },
+    {
+      "name": "node_requested_context_cancel",
+      "node_shutdown_requested": true,
+      "context_valid": false,
+      "classification": "node_requested",
+      "consumer_fault": false
+    },
+    {
+      "name": "external_context_cancel_before_latch_visibility",
+      "node_shutdown_requested": false,
+      "context_valid": false,
+      "classification": "external_context",
+      "consumer_fault": false
+    },
+    {
+      "name": "context_valid_publish_exception",
+      "node_shutdown_requested": false,
+      "context_valid": true,
+      "classification": "consumer_fault",
+      "incomplete_sink_side_effect_possible": true
+    },
+    {
+      "name": "dropped_results_do_not_advance_gates",
+      "retained_before_drop_burst": 9,
+      "caller_dropped_during_burst": 100,
+      "next_retained_result_index": 10,
+      "path_publish_on_next_retained": true,
+      "pcd_default_interval_count_after_next_retained": 10,
+      "timing_rows_after_next_retained": 10
+    },
+    {
+      "name": "path_window_and_session_reset",
+      "session_1_retained_results": 10010,
+      "session_1_path_pose_count": 1000,
+      "session_1_oldest_pose_retained_index": 20,
+      "session_1_newest_pose_retained_index": 10010,
+      "session_2_pose_count_after_9_retained": 0,
+      "session_2_pose_count_after_10_retained": 1
+    },
+    {
+      "name": "pcd_point_boundary_and_session_flush",
+      "session_id": 1,
+      "frame_point_counts": [
+        600000,
+        500000
+      ],
+      "files_after_session_interrupt": [
+        {
+          "path": "PCD/scans_1_1.pcd",
+          "points": 600000
+        },
+        {
+          "path": "PCD/scans_1_2.pcd",
+          "points": 500000
+        }
+      ],
+      "single_frame_1000001_reason": "pcd_frame_point_limit"
+    },
+    {
+      "name": "streamed_timing_uses_retained_results",
+      "retained_total_seconds": [
+        1.0,
+        2.0,
+        6.0
+      ],
+      "caller_dropped_total_seconds": [
+        100.0
+      ],
+      "timing_rows": 3,
+      "session_average_total_seconds": 3.0
+    }
+  ]
+}
