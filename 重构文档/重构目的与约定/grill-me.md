@@ -653,3 +653,68 @@
   - 用户授权任务书限定的四个计划提交和最终审查通过后的机械归档/里程碑；
     纯“继续”门禁永久视为获批。授权不扩大算法、阶段范围或外部发布权限，
     不授权 push、PR、发布或部署。
+
+## 问题 43：第五期 ROS 2 切口与适配层历史上界
+
+- 状态：`已确认`
+- 背景：第四期已经提供可安装的公开异步核心，但 ROS 1 仍是同步回归入口，
+  ROS 2 尚未实现。第五期可以选择一次完成 ROS 2、ROS 1 退役和全部长期
+  治理，也可以只建立可运行的 ROS 2 纵向闭环并保留现有回归。与此同时，
+  严格复制完整 Path、`pcd_save.interval=-1` 和退出时全量 timing 会延续
+  已知无界历史，与问题 17 至 19 的内存和长期运行目标冲突。
+- 提问：第五期是否采用推荐方案：新增独立 ament ROS 2 consumer，完成
+  Mid-360 输入、Q=4 有界结果交接、发布/TF、配置/launch/RViz、日志和
+  有界运行输出；第五期保留 ROS 1 回归，不修改算法或地图/ikd-Tree，Path
+  改为固定最近窗口、PCD 改为有限分段、timing 改为流式写出？
+- 回答：用户于 2026-07-31 明确回复：“采用你推荐的方案”，并在发现另一
+  对话未规划便擅自开发后恢复仓库，要求在正确基线上重新编制第五期任务。
+- 结论：
+  - 第五期切口固定为 ROS 2 薄适配层的最小完整纵向闭环，不同时承担 ROS 1
+    退役、72 小时验收或地图/ikd-Tree 长期策略。
+  - ROS 2 以独立 `ament_cmake` package 消费安装后的 `fast_lio::core`；
+    不把根包改成 catkin/ament 双制式，不通过源码相对路径访问核心内部。
+  - ROS 1 同步入口、catkin 构建、精确 8 项回归和冻结接口在第五期完整
+    保留，是否退役由后续独立阶段决定。
+  - 结果队列沿用 Q=4、满时丢旧留新；核心回调只交接租约/事件，ROS 转换、
+    发布、TF、文件和日志由一个适配层输出线程执行。
+  - 适配层采用内存优先策略：Path 保存固定最近窗口，PCD 只允许有限分段，
+    `interval=-1` 不再作为 ROS 2 无界兼容模式，timing/状态逐帧流式写出；
+    冷会话切换必须隔离这些输出。
+  - 2026-08-01 多轮任务书审查逐步固定：结果与控制事件使用统一全局序号；
+    adapter fault 使用不占事件 FIFO 的 first-fault-wins 单槽并作为第三个有序
+    候选，不允许带外抢占。输入诊断由 output channel 以固定累计计数和一个
+    latest-reason 单槽拥有，不参与结果总序；输入 adapter 保持纯转换。
+  - Q=4 被丢结果一致缺失于 ROS、TF、Path、PCD、timing/状态输出；Path
+    十帧门禁、PCD interval、timing 平均和 runtime/session 统计只按保留结果
+    推进，丢帧只增加丢弃计数与序号缺口，session-local 计数在新会话重置。
+  - 日志触发、级别、限频和 sink 必须在生产实现前由带 SHA 的迁移 manifest
+    冻结；运行期日志由唯一输出线程写出。停止只保证 drain 元素数有界，
+    不承诺不可取消 DDS/文件调用的硬墙钟上限；有限分段/流式写出只约束
+    内存，不保证累计文件数量或磁盘占用有界。
+  - 生产侧故障（如 FIFO 溢出）继续取得下一全局序号并完成更早保留项；消费
+    侧来源分为带序号的 result/event/producer fault 和不带序号的 diagnostic/
+    lifecycle，前者按源序号、后者按关闭锁区冻结的最后完整消费水位截断，
+    均不再启动后续正常输出并释放计数未启动项。
+  - 无序诊断采用严格有序优先调度：只要有有序候选便先取最小序号，完成非
+    终止有序来源后重新确认空闲才至多处理一次合并诊断；持续有序积压允许
+    推迟日志。终止后 pending 诊断只进入快照。尚无完整有序来源时水位为
+    `none` 并释放全部未启动项；无序故障释放的最小序号 accepted fault 保为
+    主因，既有主因不得被后续诊断、生命周期或最终 flush 故障覆盖。
+  - `partial_output` 只表示至少一个 sink 完整成功；已经进入但失败的 sink 即使
+    completed mask 为空，也单独记录“可能已有外部副作用”，不得推断为零副作用。
+    node 主动关闭必须先置单调 latch 再调用 context-invalidating API；外部
+    context 无效固定记为 external-context cancellation，不依赖 shutdown callback
+    先到。只有 latch 未置位且 context 仍有效的 publish 异常，以及 shutdown
+    最终 flush 失败，属于消费故障。
+  - DDS loss 只有目标 RMW 提供且经强制丢失验证的来源才能记录数值。任务
+    0.3 在 CycloneDDS/Fast DDS 上对两个输入制造大量端到端缺口仍未得到
+    message-lost 事件，因此两者固定为 `unknown`，本期不安装 event callback；
+    数量差只可另记 end-to-end gap。
+  - 任务 0.3/0.4 已按正式 Driver2、录包和 Humble 实测固定：事件 FIFO=8、
+    停止最多 15 个工作单元、Path=1000 pose、PCD 默认 50/最多 100 帧与
+    1000000 点；32 项参数采用原名称 identity mapping。LiDAR/IMU 输入为
+    reliable depth 4/256，四个点云为 best-effort depth 1，Odometry/Path/TF
+    为 reliable depth 10/1/10。
+  - 用户于 2026-08-01 要求按五期任务从前到后连续实施，并永久批准原任务书
+    中只需“继续”的门禁及四个计划检查点提交。授权仍不包含 push、PR、发布、
+    部署、算法变更或阶段外扩展。
