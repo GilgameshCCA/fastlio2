@@ -254,7 +254,9 @@ def verify_graph(interface):
     for evidence in interface["dds_loss_evidence"]:
         require(evidence["status"] == "unknown" and
                 evidence["subscription_event_callback"] == "unwired" and
-                evidence["numeric_value"] is None,
+                evidence["numeric_value"] is None and
+                evidence["end_to_end_delivery_gap_source"] ==
+                "acceptance_tool",
                 "DDS loss must remain unknown and unwired")
     dds = interface["dds_loss_contract"]
     require((dds["rclcpp_version"], dds["event_type"]) ==
@@ -363,8 +365,8 @@ def verify_runtime(runtime):
         "last_completed_delivery_sequence"] is None,
         "first unordered fault watermark must be null")
     diagnostics = runtime["input_diagnostics"]
-    require(len(diagnostics["counter_groups"]) == 5 and
-            len(diagnostics["pending_reason_set"]) == 11,
+    require(len(diagnostics["counter_groups"]) == 4 and
+            len(diagnostics["pending_reason_set"]) == 8,
             "InputDiagnostics closed sets differ")
     require(runtime["shutdown"]["latch_memory_order"] ==
             "release store by node and acquire load by output thread",
@@ -387,7 +389,7 @@ def verify_logging(logging):
         "output_directory_failed", "core_start_failed", "startup_complete",
         "dds_loss_unknown", "input_adapter_rejected",
         "core_input_not_accepted", "input_reason_overwritten",
-        "input_delivery_gap", "result_pool_exhausted",
+        "result_pool_exhausted",
         "caller_result_dropped", "output_queue_at_capacity",
         "session_started", "session_interrupted",
         "imu_initialization_completed", "no_effective_points",

@@ -195,19 +195,9 @@
         "not_running",
         "stopped",
         "terminal"
-      ],
-      "discontinuity_core_input_status": [
-        "accepted",
-        "rejected",
-        "transitioning",
-        "not_running",
-        "stopped",
-        "terminal"
       ]
     },
     "numeric_fields": [
-      "lidar_delivery_gap",
-      "imu_delivery_gap",
       "overwritten_reason_count",
       "snapshot_generation"
     ],
@@ -219,10 +209,7 @@
       "imu_non_finite_specific_force",
       "imu_non_finite_angular_velocity",
       "lidar_core_input_not_accepted",
-      "imu_core_input_not_accepted",
-      "discontinuity_core_input_not_accepted",
-      "lidar_delivery_gap",
-      "imu_delivery_gap"
+      "imu_core_input_not_accepted"
     ],
     "pending_reason_slots": 1,
     "overwrite": "replace the pending latest reason and increment overwritten_reason_count",
@@ -231,8 +218,7 @@
     "dds_loss": {
       "lidar": "unknown",
       "imu": "unknown",
-      "message_lost_callbacks": "unwired",
-      "delivery_gap": "separate numeric counters and never relabeled as DDS loss"
+      "message_lost_callbacks": "unwired"
     }
   },
   "shutdown": {

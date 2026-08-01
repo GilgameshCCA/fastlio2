@@ -38,7 +38,7 @@ enum class RuntimeLogLevel : std::uint8_t {
   kFatal,
 };
 
-/** Exact 30-reason manifest order; append-only changes are forbidden in D5. */
+/** Exact 29-reason manifest order after removing unreachable diagnostics. */
 enum class RuntimeLogReason : std::uint8_t {
   kConfigurationInvalid,
   kPcdIntervalOutOfRange,
@@ -49,7 +49,6 @@ enum class RuntimeLogReason : std::uint8_t {
   kInputAdapterRejected,
   kCoreInputNotAccepted,
   kInputReasonOverwritten,
-  kInputDeliveryGap,
   kResultPoolExhausted,
   kCallerResultDropped,
   kOutputQueueAtCapacity,
@@ -77,7 +76,6 @@ enum class RuntimeLogSubject : std::uint8_t {
   kNone,
   kLidar,
   kImu,
-  kDiscontinuity,
 };
 
 /** Stable reason token and level pair copied from the manifest. */
@@ -121,7 +119,7 @@ struct FrameLogCounters {
 };
 
 // Returns all manifest descriptors in exact frozen order.
-const std::array<RuntimeLogDescriptor, 30>&
+const std::array<RuntimeLogDescriptor, 29>&
 allRuntimeLogDescriptors() noexcept;
 
 // Returns the descriptor for one closed reason without string lookup.
@@ -228,8 +226,6 @@ class RuntimeLogger {
   std::array<ThrottleState, 2> adapter_throttles_{};
   std::array<ThrottleState, 5> lidar_core_throttles_{};
   std::array<ThrottleState, 5> imu_core_throttles_{};
-  std::array<ThrottleState, 5> discontinuity_core_throttles_{};
-  std::array<ThrottleState, 2> delivery_gap_throttles_{};
   ThrottleState overwrite_throttle_{};
   ThrottleState pool_throttle_{};
   ThrottleState dropped_throttle_{};

@@ -17,6 +17,8 @@
 #include <thread>
 #include <vector>
 
+#include <unistd.h>
+
 #include <rclcpp/rclcpp.hpp>
 
 namespace {
@@ -58,6 +60,18 @@ class LifecycleGate {
   std::mutex mutex_;
   std::condition_variable condition_;
 };
+
+// Verifies temporary output roots are unique across processes and instances.
+TEST(NodeLifecycleTest, UsesProcessUniqueTemporaryOutputRoots) {
+  NodeTestRoot first;
+  NodeTestRoot second;
+  const std::string process_prefix =
+      "fast_lio_node_test_" + std::to_string(::getpid()) + "_";
+
+  EXPECT_NE(first.path(), second.path());
+  EXPECT_EQ(first.path().filename().string().find(process_prefix), 0U);
+  EXPECT_EQ(second.path().filename().string().find(process_prefix), 0U);
+}
 
 // Verifies configuration failure unwinds construction before any start call.
 TEST(NodeLifecycleTest, RejectsInvalidConfigurationBeforeCoreStart) {

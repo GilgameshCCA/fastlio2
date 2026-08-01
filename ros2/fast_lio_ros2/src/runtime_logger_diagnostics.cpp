@@ -73,10 +73,6 @@ bool RuntimeLogger::consumeDiagnosticDeltas(
   const bool imu_adapter_advanced = imu_rejected > old_imu_rejected;
   const bool overwrite_advanced = current.overwritten_reason_count >
       previous_diagnostics_.overwritten_reason_count;
-  const bool lidar_gap_advanced = current.lidar_delivery_gap >
-      previous_diagnostics_.lidar_delivery_gap;
-  const bool imu_gap_advanced = current.imu_delivery_gap >
-      previous_diagnostics_.imu_delivery_gap;
 
   if (lidar_adapter_advanced && !emitThrottled(
           adapter_throttles_[0], kOneSecond,
@@ -101,12 +97,7 @@ bool RuntimeLogger::consumeDiagnosticDeltas(
       !consumeCoreStatusDeltas(
           current.imu_core_status_counts,
           previous_diagnostics_.imu_core_status_counts,
-          imu_core_throttles_, RuntimeLogSubject::kImu, now) ||
-      !consumeCoreStatusDeltas(
-          current.discontinuity_core_status_counts,
-          previous_diagnostics_.discontinuity_core_status_counts,
-          discontinuity_core_throttles_,
-          RuntimeLogSubject::kDiscontinuity, now)) {
+          imu_core_throttles_, RuntimeLogSubject::kImu, now)) {
     return false;
   }
   if (overwrite_advanced && !emitThrottled(
@@ -115,24 +106,6 @@ bool RuntimeLogger::consumeDiagnosticDeltas(
               RuntimeLogReason::kInputReasonOverwritten,
               RuntimeLogSubject::kNone, 0,
               current.overwritten_reason_count),
-          now)) {
-    return false;
-  }
-  if (lidar_gap_advanced && !emitThrottled(
-          delivery_gap_throttles_[0], kFiveSeconds,
-          makeDiagnosticRecord(
-              RuntimeLogReason::kInputDeliveryGap,
-              RuntimeLogSubject::kLidar, 0,
-              current.lidar_delivery_gap),
-          now)) {
-    return false;
-  }
-  if (imu_gap_advanced && !emitThrottled(
-          delivery_gap_throttles_[1], kFiveSeconds,
-          makeDiagnosticRecord(
-              RuntimeLogReason::kInputDeliveryGap,
-              RuntimeLogSubject::kImu, 0,
-              current.imu_delivery_gap),
           now)) {
     return false;
   }

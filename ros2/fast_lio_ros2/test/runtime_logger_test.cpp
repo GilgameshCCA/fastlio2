@@ -8,13 +8,13 @@
 #include <string>
 #include <utility>
 
-#include "runtime_output.hpp"
-#include "output_channel_test_access.hpp"
 #include "output_worker_test_support.hpp"
+#include "runtime_output.hpp"
 
 namespace {
 
 using fast_lio::core::ImuInitializationCompleted;
+using fast_lio::core::InputStatus;
 using fast_lio::core::SessionInterrupted;
 using fast_lio::core::SessionInterruptionReason;
 using fast_lio::core::SessionStarted;
@@ -28,6 +28,7 @@ using fast_lio::ros2::ConsumerFaultStage;
 using fast_lio::ros2::ConsumptionSource;
 using fast_lio::ros2::FrameLogCounters;
 using fast_lio::ros2::InputDiagnosticsSnapshot;
+using fast_lio::ros2::Mid360ConversionStatus;
 using fast_lio::ros2::OutputChannel;
 using fast_lio::ros2::OutputWorker;
 using fast_lio::ros2::ResultSink;
@@ -39,7 +40,6 @@ using fast_lio::ros2::RuntimeOutputStatus;
 using fast_lio::ros2::TerminationKind;
 using fast_lio::ros2::allRuntimeLogDescriptors;
 using fast_lio::ros2::emitConstructionLog;
-using fast_lio::ros2::test::OutputChannelTestAccess;
 using fast_lio::ros2::test::RecordingLogSink;
 using fast_lio::ros2::test::RuntimeLoggingWorkerSink;
 using fast_lio::ros2::test::kOutputWorkerTestTimeout;
@@ -58,7 +58,7 @@ RuntimeLogReason reasonAt(
 
 // Freezes every stable token and level in manifest order.
 TEST(RuntimeLoggerTest, ExposesExactlyTheFrozenReasonAndLevelSet) {
-  const std::array<std::pair<const char*, RuntimeLogLevel>, 30> expected = {{
+  const std::array<std::pair<const char*, RuntimeLogLevel>, 29> expected = {{
       {"configuration_invalid", RuntimeLogLevel::kFatal},
       {"pcd_interval_out_of_range", RuntimeLogLevel::kFatal},
       {"output_directory_failed", RuntimeLogLevel::kFatal},
@@ -68,7 +68,6 @@ TEST(RuntimeLoggerTest, ExposesExactlyTheFrozenReasonAndLevelSet) {
       {"input_adapter_rejected", RuntimeLogLevel::kWarn},
       {"core_input_not_accepted", RuntimeLogLevel::kWarn},
       {"input_reason_overwritten", RuntimeLogLevel::kWarn},
-      {"input_delivery_gap", RuntimeLogLevel::kWarn},
       {"result_pool_exhausted", RuntimeLogLevel::kWarn},
       {"caller_result_dropped", RuntimeLogLevel::kWarn},
       {"output_queue_at_capacity", RuntimeLogLevel::kWarn},
@@ -123,12 +122,9 @@ TEST(RuntimeLoggerTest, MapsDiagnosticDeltasWithFrozenThrottleKeys) {
   snapshot.imu_adapter_counts[2] = 1U;
   snapshot.lidar_core_status_counts[1] = 1U;
   snapshot.imu_core_status_counts[2] = 1U;
-  snapshot.discontinuity_core_status_counts[3] = 1U;
   snapshot.overwritten_reason_count = 1U;
-  snapshot.lidar_delivery_gap = 1U;
-  snapshot.imu_delivery_gap = 1U;
   ASSERT_TRUE(logger.consumeDiagnostics(snapshot, start));
-  ASSERT_EQ(sink.attemptCount(), 11U);
+  ASSERT_EQ(sink.attemptCount(), 8U);
   EXPECT_EQ(reasonAt(sink, 0U), RuntimeLogReason::kStartupComplete);
   EXPECT_EQ(reasonAt(sink, 1U), RuntimeLogReason::kDdsLossUnknown);
   EXPECT_EQ(sink.attempt(1U).subject, RuntimeLogSubject::kLidar);
@@ -140,31 +136,25 @@ TEST(RuntimeLoggerTest, MapsDiagnosticDeltasWithFrozenThrottleKeys) {
   ++suppressed.imu_adapter_counts[2];
   ++suppressed.lidar_core_status_counts[1];
   ++suppressed.imu_core_status_counts[2];
-  ++suppressed.discontinuity_core_status_counts[3];
   ++suppressed.overwritten_reason_count;
-  ++suppressed.lidar_delivery_gap;
-  ++suppressed.imu_delivery_gap;
   ASSERT_TRUE(logger.consumeDiagnostics(
       suppressed, start + std::chrono::milliseconds(500)));
-  EXPECT_EQ(sink.attemptCount(), 11U);
+  EXPECT_EQ(sink.attemptCount(), 8U);
 
   InputDiagnosticsSnapshot one_second = suppressed;
   ++one_second.lidar_adapter_counts[1];
   ++one_second.imu_adapter_counts[2];
   ++one_second.lidar_core_status_counts[1];
   ++one_second.imu_core_status_counts[2];
-  ++one_second.discontinuity_core_status_counts[3];
   ASSERT_TRUE(logger.consumeDiagnostics(
       one_second, start + std::chrono::milliseconds(1000)));
-  EXPECT_EQ(sink.attemptCount(), 16U);
+  EXPECT_EQ(sink.attemptCount(), 12U);
 
   InputDiagnosticsSnapshot five_seconds = one_second;
   ++five_seconds.overwritten_reason_count;
-  ++five_seconds.lidar_delivery_gap;
-  ++five_seconds.imu_delivery_gap;
   ASSERT_TRUE(logger.consumeDiagnostics(
       five_seconds, start + std::chrono::milliseconds(5000)));
-  EXPECT_EQ(sink.attemptCount(), 19U);
+  EXPECT_EQ(sink.attemptCount(), 13U);
 
   ASSERT_TRUE(logger.consumeSessionStarted(SessionStarted{2U}));
   InputDiagnosticsSnapshot reset = five_seconds;
@@ -172,13 +162,10 @@ TEST(RuntimeLoggerTest, MapsDiagnosticDeltasWithFrozenThrottleKeys) {
   ++reset.imu_adapter_counts[2];
   ++reset.lidar_core_status_counts[1];
   ++reset.imu_core_status_counts[2];
-  ++reset.discontinuity_core_status_counts[3];
   ++reset.overwritten_reason_count;
-  ++reset.lidar_delivery_gap;
-  ++reset.imu_delivery_gap;
   ASSERT_TRUE(logger.consumeDiagnostics(
       reset, start + std::chrono::milliseconds(5000)));
-  EXPECT_EQ(sink.attemptCount(), 28U);
+  EXPECT_EQ(sink.attemptCount(), 19U);
 }
 
 // Verifies frame warnings use cumulative sources and debug logs use the result.
@@ -398,7 +385,8 @@ TEST(RuntimeLoggerWorkerTest, DiagnosticLogFailurePreservesAcceptedFault) {
   OutputWorker worker(channel, sink);
   ASSERT_TRUE(worker.start());
   ASSERT_TRUE(log_sink.waitForAttempts(1U));
-  ASSERT_TRUE(OutputChannelTestAccess::addLidarDeliveryGap(*channel, 2U));
+  ASSERT_TRUE(channel->updateLidarDiagnostics(
+      Mid360ConversionStatus::kAccepted, InputStatus::kAccepted));
   ASSERT_TRUE(channel->enqueueEvent(
       TerminalFault{8U, TerminalFaultReason::kInternalInvariant}));
   log_sink.releaseFailure();

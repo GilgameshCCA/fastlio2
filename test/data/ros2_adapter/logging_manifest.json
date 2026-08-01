@@ -93,7 +93,7 @@
     {
       "reason": "core_input_not_accepted",
       "trigger_source": "InputDiagnostics snapshot",
-      "trigger": "core returns a non-accepted InputStatus for LiDAR, IMU, or discontinuity",
+      "trigger": "core returns a non-accepted InputStatus for LiDAR or IMU",
       "level": "WARN",
       "emission": "throttle",
       "throttle_key": "core_input_not_accepted:<sensor>:<status>",
@@ -113,19 +113,6 @@
       "sink": "rclcpp",
       "thread": "output",
       "session_reset": true
-    },
-    {
-      "reason": "input_delivery_gap",
-      "trigger_source": "InputDiagnostics snapshot",
-      "trigger": "end-to-end sequence gap increases for an input topic",
-      "level": "WARN",
-      "emission": "throttle",
-      "throttle_key": "input_delivery_gap:<sensor>",
-      "throttle_period_ms": 5000,
-      "sink": "rclcpp",
-      "thread": "output",
-      "session_reset": true,
-      "must_not_label_as": "DDS message loss"
     },
     {
       "reason": "result_pool_exhausted",

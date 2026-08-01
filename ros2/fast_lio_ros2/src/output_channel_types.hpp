@@ -93,7 +93,7 @@ struct AdapterFaultSnapshot {
   bool all_inputs_closed = false;
 };
 
-/** Frozen latest reasons produced by input callbacks and DDS evidence. */
+/** Frozen latest reasons produced by input callbacks. */
 enum class InputDiagnosticReason {
   kLidarPointCountMismatch,
   kLidarNonFiniteTimestamp,
@@ -103,9 +103,6 @@ enum class InputDiagnosticReason {
   kImuNonFiniteAngularVelocity,
   kLidarCoreInputNotAccepted,
   kImuCoreInputNotAccepted,
-  kDiscontinuityCoreInputNotAccepted,
-  kLidarDeliveryGap,
-  kImuDeliveryGap,
 };
 
 /** Current target's closed DDS loss-evidence state. */
@@ -120,9 +117,6 @@ struct InputDiagnosticsSnapshot {
   std::array<std::uint64_t, 4> imu_adapter_counts{};
   std::array<std::uint64_t, 6> lidar_core_status_counts{};
   std::array<std::uint64_t, 6> imu_core_status_counts{};
-  std::array<std::uint64_t, 6> discontinuity_core_status_counts{};
-  std::uint64_t lidar_delivery_gap = 0;
-  std::uint64_t imu_delivery_gap = 0;
   std::uint64_t overwritten_reason_count = 0;
   std::uint64_t snapshot_generation = 0;
   std::optional<InputDiagnosticReason> pending_reason;

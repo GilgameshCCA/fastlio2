@@ -110,15 +110,6 @@ class OutputChannel {
  private:
   friend class test::OutputChannelTestAccess;
 
-  // Counts one source-only test discontinuity notification disposition.
-  bool updateDiscontinuityDiagnostics(core::InputStatus status);
-
-  // Adds a source-only test LiDAR gap without relabeling it as DDS loss.
-  bool addLidarDeliveryGap(std::uint64_t count);
-
-  // Adds a source-only test IMU gap without relabeling it as DDS loss.
-  bool addImuDeliveryGap(std::uint64_t count);
-
   // Moves the earliest result for source-only queue contract tests.
   std::optional<QueuedFrameResult> tryPopResult();
 
@@ -150,7 +141,6 @@ class OutputChannel {
   std::array<std::uint64_t, 4> imu_adapter_counts_{};
   std::array<std::uint64_t, 6> lidar_core_status_counts_{};
   std::array<std::uint64_t, 6> imu_core_status_counts_{};
-  std::array<std::uint64_t, 6> discontinuity_core_status_counts_{};
   std::size_t result_head_ = 0;
   std::size_t result_size_ = 0;
   std::size_t result_high_watermark_ = 0;
@@ -168,8 +158,6 @@ class OutputChannel {
   std::uint64_t event_overflow_count_ = 0;
   std::uint64_t secondary_adapter_fault_count_ = 0;
   std::uint64_t rejected_adapter_fault_count_ = 0;
-  std::uint64_t lidar_delivery_gap_ = 0;
-  std::uint64_t imu_delivery_gap_ = 0;
   std::uint64_t overwritten_diagnostic_reason_count_ = 0;
   std::uint64_t diagnostic_generation_ = 1;
   std::optional<InputDiagnosticReason> pending_diagnostic_reason_;

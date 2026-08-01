@@ -10,27 +10,6 @@ namespace test {
 /** Source-only access to deterministic OutputChannel contract operations. */
 class OutputChannelTestAccess {
  public:
-  // Counts one discontinuity disposition without adding a production source.
-  static bool updateDiscontinuityDiagnostics(
-      OutputChannel& channel,
-      core::InputStatus status) {
-    return channel.updateDiscontinuityDiagnostics(status);
-  }
-
-  // Adds one LiDAR delivery-gap observation for logging contract tests.
-  static bool addLidarDeliveryGap(
-      OutputChannel& channel,
-      std::uint64_t count) {
-    return channel.addLidarDeliveryGap(count);
-  }
-
-  // Adds one IMU delivery-gap observation for logging contract tests.
-  static bool addImuDeliveryGap(
-      OutputChannel& channel,
-      std::uint64_t count) {
-    return channel.addImuDeliveryGap(count);
-  }
-
   // Moves one eligible result for fixed-queue tests.
   static std::optional<QueuedFrameResult> tryPopResult(
       OutputChannel& channel) {

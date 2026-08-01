@@ -502,14 +502,14 @@
       "status": "unknown",
       "subscription_event_callback": "unwired",
       "numeric_value": null,
-      "end_to_end_delivery_gap_field": "lidar_delivery_gap"
+      "end_to_end_delivery_gap_source": "acceptance_tool"
     },
     {
       "topic": "/livox/imu",
       "status": "unknown",
       "subscription_event_callback": "unwired",
       "numeric_value": null,
-      "end_to_end_delivery_gap_field": "imu_delivery_gap"
+      "end_to_end_delivery_gap_source": "acceptance_tool"
     }
   ],
   "dds_loss_contract": {

@@ -15,8 +15,6 @@ const char* subjectToken(RuntimeLogSubject subject) noexcept {
       return "lidar";
     case RuntimeLogSubject::kImu:
       return "imu";
-    case RuntimeLogSubject::kDiscontinuity:
-      return "discontinuity";
   }
   return "none";
 }

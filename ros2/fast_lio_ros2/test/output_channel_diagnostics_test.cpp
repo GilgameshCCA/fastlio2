@@ -100,8 +100,6 @@ TEST(OutputChannelDiagnosticsTest, CountsAllCoreInputStatusGroups) {
         Mid360ConversionStatus::kAccepted, status));
     ASSERT_TRUE(channel.updateImuDiagnostics(
         ImuConversionStatus::kAccepted, status));
-    ASSERT_TRUE(OutputChannelTestAccess::updateDiscontinuityDiagnostics(
-        channel, status));
   }
 
   const auto snapshot = OutputChannelTestAccess::tryTakeDiagnostics(channel);
@@ -109,8 +107,6 @@ TEST(OutputChannelDiagnosticsTest, CountsAllCoreInputStatusGroups) {
   for (InputStatus status : statuses) {
     EXPECT_EQ(snapshot->lidar_core_status_counts[indexOf(status)], 1U);
     EXPECT_EQ(snapshot->imu_core_status_counts[indexOf(status)], 1U);
-    EXPECT_EQ(
-        snapshot->discontinuity_core_status_counts[indexOf(status)], 1U);
   }
   EXPECT_EQ(
       snapshot->lidar_adapter_counts[indexOf(
@@ -120,33 +116,6 @@ TEST(OutputChannelDiagnosticsTest, CountsAllCoreInputStatusGroups) {
       snapshot->imu_adapter_counts[indexOf(
           ImuConversionStatus::kAccepted)],
       statuses.size());
-}
-
-// Verifies delivery gaps remain separate numeric evidence and close rejects.
-TEST(OutputChannelDiagnosticsTest, TracksDeliveryGapsAndRejectsAfterClose) {
-  OutputChannel channel;
-  ASSERT_TRUE(OutputChannelTestAccess::tryTakeDiagnostics(channel).has_value());
-  ASSERT_TRUE(OutputChannelTestAccess::addLidarDeliveryGap(channel, 4U));
-  ASSERT_TRUE(OutputChannelTestAccess::addImuDeliveryGap(channel, 7U));
-  const auto before_close = channel.diagnosticsSnapshot();
-  EXPECT_EQ(before_close.lidar_delivery_gap, 4U);
-  EXPECT_EQ(before_close.imu_delivery_gap, 7U);
-  ASSERT_TRUE(before_close.pending_reason.has_value());
-  EXPECT_EQ(
-      *before_close.pending_reason,
-      InputDiagnosticReason::kImuDeliveryGap);
-  EXPECT_EQ(before_close.overwritten_reason_count, 1U);
-
-  ASSERT_TRUE(channel.closeInputs());
-  EXPECT_FALSE(OutputChannelTestAccess::addLidarDeliveryGap(channel, 1U));
-  EXPECT_FALSE(channel.updateImuDiagnostics(
-      ImuConversionStatus::kAccepted, InputStatus::kAccepted));
-  const auto after_close = channel.diagnosticsSnapshot();
-  EXPECT_EQ(after_close.snapshot_generation,
-            before_close.snapshot_generation);
-  EXPECT_EQ(after_close.lidar_delivery_gap, 4U);
-  EXPECT_EQ(after_close.imu_delivery_gap, 7U);
-  EXPECT_TRUE(after_close.input_closed);
 }
 
 // Verifies diagnostics never preempt an accepted ordered source.

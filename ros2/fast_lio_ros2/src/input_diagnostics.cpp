@@ -92,55 +92,6 @@ bool OutputChannel::updateImuDiagnostics(
   return true;
 }
 
-// Counts one adapter discontinuity notification disposition.
-bool OutputChannel::updateDiscontinuityDiagnostics(
-    core::InputStatus status) {
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (diagnostic_input_closed_) {
-      return false;
-    }
-    ++discontinuity_core_status_counts_[static_cast<std::size_t>(status)];
-    const std::optional<InputDiagnosticReason> reason =
-        status == core::InputStatus::kAccepted
-        ? std::nullopt
-        : std::optional<InputDiagnosticReason>{
-              InputDiagnosticReason::kDiscontinuityCoreInputNotAccepted};
-    markDiagnosticsUpdatedLocked(reason);
-  }
-  condition_.notify_one();
-  return true;
-}
-
-// Adds a LiDAR end-to-end gap without relabeling it as DDS loss.
-bool OutputChannel::addLidarDeliveryGap(std::uint64_t count) {
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (diagnostic_input_closed_) {
-      return false;
-    }
-    lidar_delivery_gap_ += count;
-    markDiagnosticsUpdatedLocked(
-        InputDiagnosticReason::kLidarDeliveryGap);
-  }
-  condition_.notify_one();
-  return true;
-}
-
-// Adds an IMU end-to-end gap without relabeling it as DDS loss.
-bool OutputChannel::addImuDeliveryGap(std::uint64_t count) {
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (diagnostic_input_closed_) {
-      return false;
-    }
-    imu_delivery_gap_ += count;
-    markDiagnosticsUpdatedLocked(InputDiagnosticReason::kImuDeliveryGap);
-  }
-  condition_.notify_one();
-  return true;
-}
-
 // Takes one dirty diagnostic only when every ordered head is empty.
 std::optional<InputDiagnosticsSnapshot>
 OutputChannel::tryTakeDiagnostics() {
@@ -167,9 +118,6 @@ InputDiagnosticsSnapshot OutputChannel::diagnosticsSnapshotLocked() const {
       imu_adapter_counts_,
       lidar_core_status_counts_,
       imu_core_status_counts_,
-      discontinuity_core_status_counts_,
-      lidar_delivery_gap_,
-      imu_delivery_gap_,
       overwritten_diagnostic_reason_count_,
       diagnostic_generation_,
       pending_diagnostic_reason_,

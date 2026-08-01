@@ -6,7 +6,7 @@ namespace {
 
 constexpr auto kOneSecond = std::chrono::milliseconds(1000);
 
-constexpr std::array<RuntimeLogDescriptor, 30> kDescriptors = {{
+constexpr std::array<RuntimeLogDescriptor, 29> kDescriptors = {{
     {RuntimeLogReason::kConfigurationInvalid,
      "configuration_invalid", RuntimeLogLevel::kFatal},
     {RuntimeLogReason::kPcdIntervalOutOfRange,
@@ -25,8 +25,6 @@ constexpr std::array<RuntimeLogDescriptor, 30> kDescriptors = {{
      "core_input_not_accepted", RuntimeLogLevel::kWarn},
     {RuntimeLogReason::kInputReasonOverwritten,
      "input_reason_overwritten", RuntimeLogLevel::kWarn},
-    {RuntimeLogReason::kInputDeliveryGap,
-     "input_delivery_gap", RuntimeLogLevel::kWarn},
     {RuntimeLogReason::kResultPoolExhausted,
      "result_pool_exhausted", RuntimeLogLevel::kWarn},
     {RuntimeLogReason::kCallerResultDropped,
@@ -84,7 +82,7 @@ RuntimeLogRecord makeRecord(
 }  // namespace
 
 // Returns all manifest descriptors in exact frozen order.
-const std::array<RuntimeLogDescriptor, 30>&
+const std::array<RuntimeLogDescriptor, 29>&
 allRuntimeLogDescriptors() noexcept {
   return kDescriptors;
 }
@@ -225,8 +223,6 @@ void RuntimeLogger::resetSessionState() noexcept {
   adapter_throttles_ = {};
   lidar_core_throttles_ = {};
   imu_core_throttles_ = {};
-  discontinuity_core_throttles_ = {};
-  delivery_gap_throttles_ = {};
   overwrite_throttle_ = {};
   pool_throttle_ = {};
   dropped_throttle_ = {};

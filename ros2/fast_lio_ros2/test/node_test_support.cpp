@@ -9,6 +9,8 @@
 #include <thread>
 #include <utility>
 
+#include <unistd.h>
+
 #include "output_channel.hpp"
 
 namespace fast_lio {
@@ -87,7 +89,8 @@ void waitForMappedResult(core::FastLioCore& core) {
 NodeTestRoot::NodeTestRoot() {
   static std::atomic<std::uint64_t> next_id{0};
   path_ = std::filesystem::temp_directory_path() /
-      ("fast_lio_node_test_" + std::to_string(next_id.fetch_add(1)));
+      ("fast_lio_node_test_" + std::to_string(::getpid()) + "_" +
+       std::to_string(next_id.fetch_add(1)));
   std::filesystem::create_directories(path_);
   path_ = std::filesystem::absolute(path_);
 }

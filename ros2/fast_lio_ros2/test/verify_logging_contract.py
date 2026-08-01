@@ -20,7 +20,7 @@ from pathlib import Path
 
 
 FROZEN_MANIFEST_SHA256 = (
-    "eeb7192542d2b6cf23734ab3e546e72a85c1a8b3ace95464ea8d4b63b36021b2"
+    "6f15d126ac302af670af581ffde1df7d71b20aa9fdbef7b6e40a6baa0a178827"
 )
 LEVELS = {
     "DEBUG": "Debug",
@@ -57,7 +57,7 @@ def verify_manifest(manifest_path, logger_source_path):
     )
     manifest = json.loads(payload.decode("utf-8"))
     events = manifest.get("events", [])
-    require(len(events) == 30, "logging manifest must contain exactly 30 events")
+    require(len(events) == 29, "logging manifest must contain exactly 29 events")
 
     source = logger_source_path.read_text(encoding="utf-8")
     matches = re.findall(
@@ -131,7 +131,7 @@ def main():
     except (AssertionError, KeyError, OSError, TypeError, ValueError) as error:
         print("logging contract verification failed: {}".format(error), file=sys.stderr)
         return 1
-    print("logging contract verification passed: 30 frozen events and callback guards")
+    print("logging contract verification passed: 29 frozen events and callback guards")
     return 0
 
 
