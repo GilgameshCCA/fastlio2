@@ -307,6 +307,8 @@ struct MappingResult {
   bool initialization_completed = false;
   // Present for every path after exact successful IMU propagation.
   std::optional<MappingPropagationProof> propagation;
+  // Current begin time minus this session's first ready-group anchor.
+  double session_relative_lidar_begin_time_seconds = 0.0;
   // Update-entry state used by the legacy pre-update log.
   std::optional<MappingStateSnapshot> pre_update_state;
   // Current state and P after the IEKF update.

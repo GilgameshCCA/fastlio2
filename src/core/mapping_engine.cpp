@@ -610,6 +610,9 @@ MappingResult MappingEngine::process(
       MappingLogicalStage::kPathCloudPcdStatistics};
   result.logical_stage_count = result.logical_stages.size();
   result.output_eligible = true;
+  result.session_relative_lidar_begin_time_seconds =
+      measurement.lidar_begin_time_seconds -
+      first_lidar_time_seconds;
   result.statistics = statistics;
   result.timings.imu_and_downsample_seconds =
       downsample_finished - processing_started;

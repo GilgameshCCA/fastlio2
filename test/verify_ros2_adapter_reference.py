@@ -26,6 +26,29 @@ REFERENCE_FILES = {
     "test/verify_core_session_time_contract.py",
     "test/verify_ros2_adapter_reference.py",
 }
+IMPLEMENTATION_EVOLVED_CORE_SOURCES = {
+    "include/fast_lio/core/fast_lio_result.hpp": (
+        "f75a15118adb34b8bf4e6beceee8ccf7447b635e395a30965dd3aa065e4b083a",
+        b"  // Begin time relative to this session's first ready LiDAR-group anchor.\n"
+        b"  double session_relative_lidar_begin_time_seconds = 0.0;\n",
+    ),
+    "src/core/mapping_engine.cpp": (
+        "573850675f798504d2aa42d537e944e62cc0b9e8f8d4fe05a197c495f00cee3c",
+        b"  result.session_relative_lidar_begin_time_seconds =\n"
+        b"      measurement.lidar_begin_time_seconds -\n"
+        b"      first_lidar_time_seconds;\n",
+    ),
+    "src/core/mapping_engine.hpp": (
+        "c41df8c33d17db1a3679f3d1adb7a3c503cf950ac97a1b03c79a46b29f64248b",
+        b"  // Current begin time minus this session's first ready-group anchor.\n"
+        b"  double session_relative_lidar_begin_time_seconds = 0.0;\n",
+    ),
+    "src/core/result_pool_materialization.cpp": (
+        "44a007d13d5afe8a8e725e6a8422cb830e35ccb9ea65371d517f62d7eeedefeb",
+        b"  target.result.session_relative_lidar_begin_time_seconds =\n"
+        b"      mapping_result.session_relative_lidar_begin_time_seconds;\n",
+    ),
+}
 PRODUCTION_FILES = (
     "ros2/fast_lio_ros2/package.xml",
     "ros2/fast_lio_ros2/CMakeLists.txt",
@@ -78,6 +101,17 @@ def file_sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def verify_evolved_source(relative):
+    """Require one exact authorized insertion over its frozen baseline."""
+    expected, insertion = IMPLEMENTATION_EVOLVED_CORE_SOURCES[relative]
+    payload = (REPOSITORY / relative).read_bytes()
+    require(payload.count(insertion) == 1,
+            "authorized core insertion differs: {}".format(relative))
+    baseline = payload.replace(insertion, b"", 1)
+    require(hashlib.sha256(baseline).hexdigest() == expected,
+            "core source differs outside authorized insertion: {}".format(relative))
+
+
 def verify_sha256sums():
     """Verify the self-excluding, repository-relative SHA inventory."""
     require(SHA256SUMS.is_file(), "missing ros2_adapter/SHA256SUMS")
@@ -99,7 +133,7 @@ def verify_sha256sums():
 
 
 def verify_source_inventory(inventory, canonical):
-    """Verify the ROS 1 source inventory against files and canonical names."""
+    """Verify frozen source provenance and unchanged ROS 1 surfaces."""
     surface = inventory["observable_surface"]
     canonical_names = [entry["name"] for entry in canonical["parameters"]]
     require(surface["parameter_count"] == 32, "ROS 1 parameter count must be 32")
@@ -116,11 +150,22 @@ def verify_source_inventory(inventory, canonical):
     require(inventory["result_recoverability"]["overall"].startswith(
         "one minimal read-only timing gap"),
         "gap analysis must retain the one session-time field gap")
+    inventory_paths = {source["path"] for source in inventory["sources"]}
     for source in inventory["sources"]:
         path = REPOSITORY / source["path"]
         require(path.is_file(), "missing inventory source: {}".format(source["path"]))
+        if source["path"] in IMPLEMENTATION_EVOLVED_CORE_SOURCES:
+            require(IMPLEMENTATION_EVOLVED_CORE_SOURCES[source["path"]][0] ==
+                    source["sha256"],
+                    "authorized baseline differs from inventory: {}".format(
+                        source["path"]))
+            verify_evolved_source(source["path"])
+            continue
         require(file_sha256(path) == source["sha256"],
                 "inventory source SHA mismatch: {}".format(source["path"]))
+    for relative in IMPLEMENTATION_EVOLVED_CORE_SOURCES:
+        if relative not in inventory_paths:
+            verify_evolved_source(relative)
 
 
 def verify_parameter_mapping(interface, canonical):

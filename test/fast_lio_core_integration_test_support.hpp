@@ -26,6 +26,7 @@ namespace test {
  */
 struct ExpectedFrameResult {
   MappingPropagationProof propagation;
+  double session_relative_lidar_begin_time_seconds = 0.0;
   MappingStateSnapshot pre_update_state;
   MappingStateSnapshot post_update_state;
   std::array<double, 36> current_odometry_covariance{};

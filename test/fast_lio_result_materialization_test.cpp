@@ -143,6 +143,7 @@ void verifyMaterializationMask(std::uint8_t mask) {
   mapping.output_eligible = true;
   mapping.propagation =
       MappingPropagationProof{3, 1.25, 1.5, 1.5};
+  mapping.session_relative_lidar_begin_time_seconds = 0.25;
   mapping.pre_update_state.emplace();
   mapping.pre_update_state->position = {1.0, 2.0, 3.0};
   mapping.post_update_state.emplace();
@@ -178,6 +179,7 @@ void verifyMaterializationMask(std::uint8_t mask) {
           result.epoch_id == 3 &&
           result.lidar_begin_time_seconds == 1.25 &&
           result.lidar_end_time_seconds == 1.5 &&
+          result.session_relative_lidar_begin_time_seconds == 0.25 &&
           result.pre_update_state.position ==
               std::array<double, 3>{1.0, 2.0, 3.0} &&
           result.post_update_state.velocity ==

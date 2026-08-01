@@ -198,6 +198,8 @@ struct FrameResult {
   // LiDAR source-clock interval in seconds.
   double lidar_begin_time_seconds = 0.0;
   double lidar_end_time_seconds = 0.0;
+  // Begin time relative to this session's first ready LiDAR-group anchor.
+  double session_relative_lidar_begin_time_seconds = 0.0;
   // Copied state before and after the successful IEKF update.
   StateSnapshot pre_update_state;
   StateSnapshot post_update_state;

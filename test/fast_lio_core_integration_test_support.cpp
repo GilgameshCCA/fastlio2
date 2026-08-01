@@ -334,6 +334,8 @@ ExpectedFrameResult copyExpectedFrame(
       "synchronous integration reference is incomplete");
   ExpectedFrameResult expected;
   expected.propagation = *result.propagation;
+  expected.session_relative_lidar_begin_time_seconds =
+      result.session_relative_lidar_begin_time_seconds;
   expected.pre_update_state = *result.pre_update_state;
   expected.post_update_state = *result.post_update_state;
   expected.current_odometry_covariance =
@@ -370,6 +372,11 @@ void requireFrameMatches(
       expected.propagation.lidar_end_time_seconds,
       kStateTolerance,
       "lidar_end_time_seconds");
+  requireNear(
+      actual.session_relative_lidar_begin_time_seconds,
+      expected.session_relative_lidar_begin_time_seconds,
+      kStateTolerance,
+      "session_relative_lidar_begin_time_seconds");
   requireStateMatches(
       actual.pre_update_state,
       expected.pre_update_state,

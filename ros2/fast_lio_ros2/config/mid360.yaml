@@ -1,0 +1,43 @@
+laserMapping:
+  ros__parameters:
+    "publish/path_en": false
+    "publish/scan_publish_en": true
+    "publish/dense_publish_en": true
+    "publish/scan_bodyframe_pub_en": true
+    "max_iteration": 3
+    "map_file_path": ""
+    "common/lid_topic": "/livox/lidar"
+    "common/imu_topic": "/livox/imu"
+    "common/time_sync_en": false
+    "common/time_offset_lidar_to_imu": 0.0
+    "common/output_directory": ""
+    "filter_size_corner": 0.5
+    "filter_size_surf": 0.5
+    "filter_size_map": 0.5
+    "cube_side_length": 1000.0
+    "mapping/det_range": 100.0
+    "mapping/fov_degree": 360.0
+    "mapping/gyr_cov": 0.1
+    "mapping/acc_cov": 0.1
+    "mapping/b_gyr_cov": 0.0001
+    "mapping/b_acc_cov": 0.0001
+    "preprocess/blind": 0.5
+    "preprocess/lidar_type": 1
+    "preprocess/scan_line": 4
+    "point_filter_num": 3
+    "feature_extract_enable": false
+    "runtime_pos_log_enable": false
+    "mapping/extrinsic_est_en": false
+    "pcd_save/pcd_save_en": true
+    "pcd_save/interval": 50
+    "mapping/extrinsic_T": [-0.011, -0.02329, 0.04412]
+    "mapping/extrinsic_R":
+      - 1.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.0

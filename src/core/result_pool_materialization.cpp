@@ -137,6 +137,8 @@ void ResultPoolControlBlock::materialize(
       mapping_result.propagation->lidar_begin_time_seconds;
   target.result.lidar_end_time_seconds =
       mapping_result.propagation->lidar_end_time_seconds;
+  target.result.session_relative_lidar_begin_time_seconds =
+      mapping_result.session_relative_lidar_begin_time_seconds;
   target.result.pre_update_state =
       copyState(*mapping_result.pre_update_state);
   target.result.post_update_state =

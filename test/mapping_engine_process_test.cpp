@@ -517,6 +517,9 @@ void verifySuccessfulProcessSequence(
           updated.post_update_state.has_value() &&
           updated.propagation.has_value() &&
           updated.propagation->epoch_id == 17 &&
+          std::abs(
+              updated.session_relative_lidar_begin_time_seconds -
+              0.20) < 1.0e-12 &&
           updated.statistics.measurement_callback_count > 0 &&
           updated.statistics.effective_point_count > 0 &&
           updated.undistorted_lidar.size == 9 &&
