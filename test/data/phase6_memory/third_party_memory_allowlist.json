@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "environment": {
+    "ros_distribution": "Humble",
+    "packaging": "RoboStack conda-forge",
+    "rmw_implementation": "rmw_fastrtps_cpp",
+    "fastdds_soname": "libfastrtps.so.2.6",
+    "scope": "The exact task-0.2 host toolchain only; no cross-version claim."
+  },
+  "project_policy": {
+    "allowed_project_frames": [],
+    "allowed_project_leak_bytes": 0,
+    "new_context_disposition": "fail"
+  },
+  "lsan": {
+    "suppression_file": "lsan.supp",
+    "allowed_kind": "indirect",
+    "targets": [
+      {
+        "target": "fast_lio_ros2_node_lifecycle_test",
+        "bytes": 9278,
+        "allocations": 81
+      },
+      {
+        "target": "fast_lio_ros2_production_node_test",
+        "bytes": 2294,
+        "allocations": 20
+      }
+    ],
+    "allowed_stack_owners": [
+      "rclcpp::node_interfaces::NodeGraph::NodeGraph",
+      "rclcpp::Context::init",
+      "rclcpp::InitOptions::InitOptions",
+      "rcl_init_options_copy",
+      "rcl_parse_arguments",
+      "rcl_init",
+      "__rcl_guard_condition_init_from_rmw_impl",
+      "rmw_init",
+      "rmw_fastrtps_shared_cpp::__rmw_create_guard_condition",
+      "eprosima::fastdds::dds::Condition::Condition",
+      "rcutils_strndup"
+    ]
+  },
+  "valgrind": {
+    "suppression_file": "valgrind.supp",
+    "suppressed_contexts": [
+      {
+        "id": "glibc_loader_dst_count_addr8",
+        "kind": "invalid_read",
+        "stack": [
+          "strncmp",
+          "is_dst",
+          "_dl_dst_count",
+          "expand_dynamic_string_token",
+          "fillin_rpath.isra.0",
+          "decompose_rpath",
+          "cache_rpath",
+          "cache_rpath",
+          "_dl_map_object",
+          "openaux",
+          "_dl_catch_exception",
+          "_dl_map_object_deps",
+          "dl_open_worker_begin",
+          "_dl_catch_exception",
+          "dl_open_worker"
+        ]
+      },
+      {
+        "id": "glibc_loader_dst_substitute_addr8",
+        "kind": "invalid_read",
+        "stack": [
+          "strncmp",
+          "is_dst",
+          "_dl_dst_substitute",
+          "fillin_rpath.isra.0",
+          "decompose_rpath",
+          "cache_rpath",
+          "cache_rpath",
+          "_dl_map_object",
+          "openaux",
+          "_dl_catch_exception",
+          "_dl_map_object_deps",
+          "dl_open_worker_begin",
+          "_dl_catch_exception",
+          "dl_open_worker"
+        ]
+      },
+      {
+        "id": "glibc_loader_resize_scopes_definite",
+        "kind": "definite",
+        "bytes": 192,
+        "allocations": 3,
+        "stack": [
+          "malloc",
+          "malloc",
+          "resize_scopes",
+          "dl_open_worker_begin",
+          "_dl_catch_exception",
+          "dl_open_worker",
+          "_dl_catch_exception",
+          "_dl_open",
+          "dlopen_doit",
+          "_dl_catch_exception",
+          "_dl_catch_error",
+          "_dlerror_run",
+          "dlopen_implementation",
+          "dlopen@@GLIBC_2.34",
+          "rcutils_load_shared_library"
+        ]
+      }
+    ],
+    "reachable_targets": [
+      {
+        "target": "NodeLifecycleTest.StopsNoInputExecutorConcurrentlyAndRepeatedly",
+        "bytes": 71502,
+        "blocks": 244
+      },
+      {
+        "target": "ProductionNodeTest.AssemblesFrozenEntitiesAndStopsSuccessfully",
+        "bytes": 71401,
+        "blocks": 243
+      }
+    ],
+    "required_post_suppression": {
+      "error_contexts": 0,
+      "definite_bytes": 0,
+      "indirect_bytes": 0,
+      "possible_bytes": 0
+    }
+  }
+}

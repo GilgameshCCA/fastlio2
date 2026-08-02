@@ -1,0 +1,342 @@
+{
+  "schema_version": 1,
+  "description": "Deterministic phase-six map-memory, lifecycle, and installed-process scenarios.",
+  "fixture_references": [
+    "test/data/mapping_engine/case_manifest.json",
+    "test/data/mapping_engine/SHA256SUMS",
+    "test/data/fast_lio_core/case_manifest.json",
+    "test/data/fast_lio_core/SHA256SUMS"
+  ],
+  "driver_presets": {
+    "ikd_sync": {
+      "target": "phase6_ikd_concurrency_test",
+      "unit": "operations",
+      "configuration": {
+        "maximum_published_map_nodes": 500000,
+        "rebuild_log_operation_limit": 262144,
+        "neighbor_count": 5
+      }
+    },
+    "ikd_async": {
+      "target": "phase6_ikd_concurrency_test",
+      "unit": "operations",
+      "configuration": {
+        "maximum_published_map_nodes": 500000,
+        "rebuild_log_operation_limit": 262144,
+        "neighbor_count": 5,
+        "concurrent_inserters": 1
+      }
+    },
+    "ikd_small_log": {
+      "target": "phase6_ikd_rebuild_log_capacity_test",
+      "unit": "operations",
+      "configuration": {
+        "test_rebuild_log_operation_limit": 8,
+        "transaction_operations": 2
+      }
+    },
+    "local_map_normal": {
+      "target": "phase6_map_capacity_test",
+      "unit": "frames",
+      "configuration": {
+        "maximum_published_map_nodes": 500000,
+        "source_points_per_frame": 80000,
+        "map_voxel_leaf_size": 0.5,
+        "local_map_cube_length": 1000.0
+      }
+    },
+    "local_map_minimum_limit": {
+      "target": "phase6_map_capacity_test",
+      "unit": "candidate_nodes",
+      "configuration": {
+        "maximum_published_map_nodes": 80000,
+        "source_points_per_frame": 80000,
+        "fault_injection": "none"
+      }
+    },
+    "local_map_partial_fault": {
+      "target": "phase6_map_capacity_test",
+      "unit": "candidate_nodes",
+      "configuration": {
+        "maximum_published_map_nodes": 80000,
+        "source_points_per_frame": 80000,
+        "fault_injection": "after_first_insert_side_effect"
+      }
+    },
+    "core_sessions": {
+      "target": "phase6_core_session_memory_test",
+      "unit": "sessions",
+      "configuration": {
+        "maximum_published_map_nodes": 500000,
+        "session_owner_limit": 2,
+        "release_hard_limit_ms": 500
+      }
+    },
+    "ros2_installed_synthetic": {
+      "target": "phase6_ros2_memory_envelope_test",
+      "unit": "frames",
+      "configuration": {
+        "rmw_implementations": [
+          "rmw_cyclonedds_cpp",
+          "rmw_fastrtps_cpp"
+        ],
+        "sample_period_ms": 200,
+        "input_hz": 10,
+        "maximum_published_map_nodes": 500000
+      }
+    },
+    "ros2_installed_mid360": {
+      "target": "phase6_ros2_mid360_memory_test",
+      "unit": "frames",
+      "configuration": {
+        "rmw_implementation": "rmw_cyclonedds_cpp",
+        "sample_period_ms": 200,
+        "playback_rate": 1.0,
+        "cpu_affinity": "0-15",
+        "source": "mid360/20260708_175258/px4_topics"
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "sync_rebuild",
+      "scope": "ikd",
+      "driver": "ikd_sync",
+      "seed": 6001,
+      "warmup_units": 1200,
+      "evaluation_units": 1200,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "evaluate", "stop"],
+      "covers": ["D6-5", "D6-7", "V4", "V6"],
+      "expected_case": "sync_rebuild"
+    },
+    {
+      "id": "async_rebuild_pressure",
+      "scope": "ikd",
+      "driver": "ikd_async",
+      "seed": 6002,
+      "warmup_units": 120000,
+      "evaluation_units": 90001,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "evaluate", "stop"],
+      "covers": ["D6-5", "D6-7", "V4", "V6", "V11"],
+      "expected_case": "async_rebuild_pressure"
+    },
+    {
+      "id": "stationary_dense",
+      "scope": "local_map",
+      "driver": "local_map_normal",
+      "seed": 6003,
+      "warmup_units": 1000,
+      "evaluation_units": 10000,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "evaluate", "stop"],
+      "covers": ["D6-4", "D6-5", "V3", "V6", "V8"],
+      "expected_case": "stationary_dense"
+    },
+    {
+      "id": "bounded_loop",
+      "scope": "local_map",
+      "driver": "local_map_normal",
+      "seed": 6004,
+      "warmup_units": 1000,
+      "evaluation_units": 10000,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "evaluate", "stop"],
+      "covers": ["D6-4", "D6-5", "V3", "V6", "V8"],
+      "expected_case": "bounded_loop"
+    },
+    {
+      "id": "open_space",
+      "scope": "local_map",
+      "driver": "local_map_normal",
+      "seed": 6005,
+      "warmup_units": 1000,
+      "evaluation_units": 10000,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "evaluate", "stop"],
+      "covers": ["D6-4", "D6-5", "V3", "V6", "V8"],
+      "expected_case": "open_space"
+    },
+    {
+      "id": "multi_axis_move",
+      "scope": "local_map",
+      "driver": "local_map_normal",
+      "seed": 6006,
+      "warmup_units": 1000,
+      "evaluation_units": 10000,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "evaluate", "stop"],
+      "covers": ["D6-4", "D6-5", "V3", "V6", "V8"],
+      "expected_case": "multi_axis_move"
+    },
+    {
+      "id": "rebuild_active",
+      "scope": "local_map",
+      "driver": "ikd_async",
+      "seed": 6007,
+      "warmup_units": 120000,
+      "evaluation_units": 10000,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "evaluate", "stop"],
+      "covers": ["D6-5", "D6-7", "V4", "V6", "V8", "V11"],
+      "expected_case": "rebuild_active"
+    },
+    {
+      "id": "logger_capacity",
+      "scope": "ikd",
+      "driver": "ikd_small_log",
+      "seed": 6008,
+      "warmup_units": 8,
+      "evaluation_units": 2,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "fault", "stop"],
+      "covers": ["D6-6", "D6-7", "V4"],
+      "expected_case": "logger_capacity"
+    },
+    {
+      "id": "map_capacity_atomic",
+      "scope": "local_map",
+      "driver": "local_map_minimum_limit",
+      "seed": 6009,
+      "warmup_units": 79999,
+      "evaluation_units": 2,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "fault", "stop"],
+      "covers": ["D6-5", "D6-6", "D6-11", "V6"],
+      "expected_case": "map_capacity_atomic"
+    },
+    {
+      "id": "map_capacity_partial",
+      "scope": "local_map",
+      "driver": "local_map_partial_fault",
+      "seed": 6010,
+      "warmup_units": 79998,
+      "evaluation_units": 3,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "fault", "stop"],
+      "covers": ["D6-5", "D6-6", "D6-11", "V6"],
+      "expected_case": "map_capacity_partial"
+    },
+    {
+      "id": "session_same_id",
+      "scope": "core",
+      "driver": "core_sessions",
+      "seed": 6011,
+      "warmup_units": 10,
+      "evaluation_units": 90,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "evaluate", "stop"],
+      "covers": ["D6-4", "D6-10", "V7"],
+      "expected_case": "session_same_id"
+    },
+    {
+      "id": "session_incrementing_id",
+      "scope": "core",
+      "driver": "core_sessions",
+      "seed": 6012,
+      "warmup_units": 10,
+      "evaluation_units": 90,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "evaluate", "stop"],
+      "covers": ["D6-4", "D6-10", "V7"],
+      "expected_case": "session_incrementing_id"
+    },
+    {
+      "id": "stop_crossing",
+      "scope": "core",
+      "driver": "core_sessions",
+      "seed": 6013,
+      "warmup_units": 10,
+      "evaluation_units": 90,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "evaluate", "stop"],
+      "covers": ["D6-10", "V7", "V11"],
+      "expected_case": "stop_crossing"
+    },
+    {
+      "id": "ros2_no_input",
+      "scope": "ros2",
+      "driver": "ros2_installed_synthetic",
+      "seed": 6014,
+      "warmup_units": 300,
+      "evaluation_units": 3000,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "evaluate", "stop"],
+      "covers": ["D6-3", "D6-4", "D6-12", "V9", "V10"],
+      "expected_case": "ros2_no_input"
+    },
+    {
+      "id": "ros2_stable",
+      "scope": "ros2",
+      "driver": "ros2_installed_synthetic",
+      "seed": 6015,
+      "warmup_units": 600,
+      "evaluation_units": 6000,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "evaluate", "stop"],
+      "covers": ["D6-3", "D6-4", "D6-12", "V9", "V10"],
+      "expected_case": "ros2_stable"
+    },
+    {
+      "id": "ros2_output_enabled",
+      "scope": "ros2",
+      "driver": "ros2_installed_synthetic",
+      "seed": 6016,
+      "warmup_units": 600,
+      "evaluation_units": 6000,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "evaluate", "stop"],
+      "covers": ["D6-3", "D6-4", "D6-12", "V9", "V10"],
+      "expected_case": "ros2_output_enabled"
+    },
+    {
+      "id": "ros2_map_move",
+      "scope": "ros2",
+      "driver": "ros2_installed_synthetic",
+      "seed": 6017,
+      "warmup_units": 600,
+      "evaluation_units": 6000,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "evaluate", "stop"],
+      "covers": ["D6-3", "D6-4", "D6-5", "V6", "V9"],
+      "expected_case": "ros2_map_move"
+    },
+    {
+      "id": "ros2_session_replace",
+      "scope": "ros2",
+      "driver": "ros2_installed_synthetic",
+      "seed": 6018,
+      "warmup_units": 10,
+      "evaluation_units": 90,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "evaluate", "stop"],
+      "covers": ["D6-4", "D6-10", "V7", "V9"],
+      "expected_case": "ros2_session_replace"
+    },
+    {
+      "id": "ros2_fault_stop",
+      "scope": "ros2",
+      "driver": "ros2_installed_synthetic",
+      "seed": 6019,
+      "warmup_units": 600,
+      "evaluation_units": 1,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "fault", "stop"],
+      "covers": ["D6-6", "D6-11", "D6-12", "V6", "V9"],
+      "expected_case": "ros2_fault_stop"
+    },
+    {
+      "id": "real_mid360",
+      "scope": "ros2",
+      "driver": "ros2_installed_mid360",
+      "seed": 6020,
+      "warmup_units": 100,
+      "evaluation_units": 771,
+      "repetitions": 3,
+      "driver_phases": ["setup", "warmup", "evaluate", "stop"],
+      "covers": ["D6-3", "D6-4", "D6-12", "D6-13", "V9", "V12", "V15"],
+      "expected_case": "real_mid360"
+    }
+  ]
+}

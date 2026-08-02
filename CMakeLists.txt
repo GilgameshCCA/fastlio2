@@ -543,6 +543,87 @@ if(FAST_LIO_BUILD_TESTS)
   )
   fast_lio_enable_sanitizers(mapping_engine_test)
 
+  add_executable(phase6_allocation_counter_test
+    test/phase6_allocation_counter.cpp
+    test/phase6_allocation_counter_test.cpp
+  )
+  target_include_directories(phase6_allocation_counter_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/test
+  )
+  target_link_libraries(phase6_allocation_counter_test PRIVATE
+    OpenMP::OpenMP_CXX
+    Threads::Threads
+  )
+  fast_lio_enable_sanitizers(phase6_allocation_counter_test)
+
+  add_executable(phase6_allocation_scope_probe
+    test/phase6_allocation_counter.cpp
+    test/phase6_allocation_scope_probe.cpp
+  )
+  target_include_directories(phase6_allocation_scope_probe PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/test
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ikd-Tree
+  )
+  target_link_libraries(phase6_allocation_scope_probe PRIVATE
+    fast_lio_core_mapping_testable
+  )
+  fast_lio_enable_sanitizers(phase6_allocation_scope_probe)
+
+  add_executable(phase6_ikd_query_allocation_test
+    test/phase6_allocation_counter.cpp
+    test/phase6_ikd_query_allocation_test.cpp
+  )
+  target_include_directories(phase6_ikd_query_allocation_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/test
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ikd-Tree
+  )
+  target_link_libraries(phase6_ikd_query_allocation_test PRIVATE
+    fast_lio_core_mapping_testable
+  )
+  fast_lio_enable_sanitizers(phase6_ikd_query_allocation_test)
+
+  add_executable(phase6_ikd_rebuild_log_capacity_test
+    test/phase6_ikd_rebuild_log_capacity_test.cpp
+  )
+  target_include_directories(phase6_ikd_rebuild_log_capacity_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ikd-Tree
+  )
+  target_link_libraries(phase6_ikd_rebuild_log_capacity_test PRIVATE
+    fast_lio_core_mapping_testable
+  )
+  fast_lio_enable_sanitizers(phase6_ikd_rebuild_log_capacity_test)
+
+  add_executable(phase6_map_capacity_test
+    test/phase6_map_capacity_test.cpp
+  )
+  target_include_directories(phase6_map_capacity_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core
+  )
+  target_link_libraries(phase6_map_capacity_test PRIVATE
+    fast_lio_core_mapping_testable
+  )
+  fast_lio_enable_sanitizers(phase6_map_capacity_test)
+
+  add_executable(phase6_core_session_memory_test
+    test/fast_lio_core_lifecycle_test_support.cpp
+    test/phase6_core_session_memory_test.cpp
+  )
+  target_include_directories(phase6_core_session_memory_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ikd-Tree
+  )
+  target_link_libraries(phase6_core_session_memory_test PRIVATE
+    fast_lio_core_testable
+  )
+  fast_lio_enable_sanitizers(phase6_core_session_memory_test)
+
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"
      AND NOT FAST_LIO_ENABLE_SANITIZERS)
     add_executable(mapping_engine_tsan_probe EXCLUDE_FROM_ALL
@@ -627,7 +708,55 @@ if(FAST_LIO_BUILD_TESTS)
         --build-dir "${CMAKE_CURRENT_BINARY_DIR}"
         --repetitions 1
     )
+    add_test(NAME phase6_memory_data_test
+      COMMAND
+        "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test/phase6_memory_data_test.py"
+        --source-dir "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    add_test(NAME phase6_monitor_process_memory_test
+      COMMAND
+        "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test/phase6_monitor_process_memory_test.py"
+    )
+    add_test(NAME phase6_allocation_counter_test
+      COMMAND phase6_allocation_counter_test
+    )
+    add_test(NAME phase6_allocation_scope_probe
+      COMMAND phase6_allocation_scope_probe
+    )
+    add_test(NAME phase6_ikd_query_allocation_test
+      COMMAND phase6_ikd_query_allocation_test
+    )
+    add_test(NAME phase6_ikd_rebuild_log_capacity_test
+      COMMAND phase6_ikd_rebuild_log_capacity_test
+    )
+    add_test(NAME phase6_map_capacity_test
+      COMMAND phase6_map_capacity_test
+    )
+    add_test(NAME phase6_core_session_memory_test
+      COMMAND phase6_core_session_memory_test
+    )
+    set_tests_properties(
+      phase6_ikd_query_allocation_test
+      phase6_ikd_rebuild_log_capacity_test
+      phase6_map_capacity_test
+      phase6_core_session_memory_test
+      PROPERTIES DISABLED TRUE
+    )
     set_tests_properties(fast_lio_phase4_reference_test PROPERTIES
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    set_tests_properties(
+      phase6_memory_data_test
+      phase6_monitor_process_memory_test
+      phase6_allocation_counter_test
+      phase6_allocation_scope_probe
+      phase6_ikd_query_allocation_test
+      phase6_ikd_rebuild_log_capacity_test
+      phase6_map_capacity_test
+      phase6_core_session_memory_test
+      PROPERTIES
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     )
     set_tests_properties(

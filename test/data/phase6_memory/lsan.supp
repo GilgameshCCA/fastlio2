@@ -1,0 +1,12 @@
+# Exact third-party stack-owner patterns guarded by the JSON kind/count fingerprint.
+leak:rclcpp::node_interfaces::NodeGraph::NodeGraph
+leak:rclcpp::Context::init
+leak:rclcpp::InitOptions::InitOptions
+leak:rcl_init_options_copy
+leak:rcl_parse_arguments
+leak:rcl_init
+leak:__rcl_guard_condition_init_from_rmw_impl
+leak:rmw_init
+leak:rmw_fastrtps_shared_cpp::__rmw_create_guard_condition
+leak:eprosima::fastdds::dds::Condition::Condition
+leak:rcutils_strndup
