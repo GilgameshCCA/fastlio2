@@ -9,6 +9,7 @@ Livox Mid-360 和 IMU 消息转换为公开核心值类型，在容量固定的�
 适配库 API。package manifest、安装许可证和仓库根许可证均为 GPLv2。
 其他模块只能通过 ROS graph、参数和已安装资源使用它；不得 include `src/`
 下的内部头或直接修改 output channel、runtime output、logger 的内部状态。
+第七期已退役 ROS 1 生产入口和 catkin 构建面；本包是唯一当前中间件入口。
 
 ## 已验证环境与证据边界
 
@@ -26,7 +27,7 @@ RSS 最大/P99 为 `40980/40976 KiB`，95% 斜率上界 `41.60 KiB/min`；PSS
 
 约 87.54 秒的用户录包以 1.0× 验证了 874 帧 LiDAR、17479 条 IMU 和
 871 个 ROS 2 输出结果，但录包没有独立真值且不随 clone 分发。它不证明
-定量定位精度、跨场景鲁棒性或 72 小时稳定性。TSan 因宿主运行时不可用；
+定量定位精度、跨场景鲁棒性或跨场景长期稳定性。TSan 因宿主运行时不可用；
 Sanitizer、Helgrind 和定向压力结果不等价于完整的数据竞争自由证明。
 
 ## 安装与运行
@@ -38,11 +39,10 @@ Sanitizer、Helgrind 和定向压力结果不等价于完整的数据竞争自�
 ```bash
 export FAST_LIO_CORE_PREFIX=<absolute-core-install-prefix>
 cmake -S . -B build/core \
-  -DFAST_LIO_BUILD_ROS1=OFF \
   -DBUILD_TESTING=ON \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="${FAST_LIO_CORE_PREFIX}"
-cmake --build build/core --parallel
+cmake --build build/core --parallel 2
 ctest --test-dir build/core --output-on-failure
 cmake --install build/core
 ```
@@ -69,6 +69,10 @@ colcon test \
   --packages-select fast_lio_ros2
 colcon test-result --test-result-base build/ros2 --verbose
 ```
+
+两步必须使用兼容的编译器、C++ runtime 和 PCL；不要把不同 PCL ABI 或
+sysroot 生成的核心前缀交给 ROS 2 consumer。15 GiB、无 swap 的七期验收
+宿主使用并行度 2，避免模板密集编译触发系统 OOM。
 
 配置会拒绝位于 FAST-LIO 源码树内的核心前缀或公开 include 路径。正常依赖
 只能是安装生成的 `fast_lioConfig.cmake` 和目标 `fast_lio::core`；不得用
@@ -107,8 +111,8 @@ sink 故障而非成功终止时，会先发布 terminal snapshot，再一次性
 
 ### 参数
 
-安装资源 `share/fast_lio_ros2/config/mid360.yaml` 定义与 ROS 1 冻结接口
-一一对应的 32 项参数，分为：
+安装资源 `share/fast_lio_ros2/config/mid360.yaml` 定义迁移后冻结的 32 项
+参数，分为：
 
 - 发布：`publish/path_en`、`publish/scan_publish_en`、
   `publish/dense_publish_en`、`publish/scan_bodyframe_pub_en`。
@@ -121,8 +125,8 @@ sink 故障而非成功终止时，会先发布 terminal snapshot，再一次性
   `preprocess/scan_line`、`point_filter_num`、`feature_extract_enable`、
   `runtime_pos_log_enable`、`mapping/extrinsic_est_en`、
   `mapping/extrinsic_T` 和 `mapping/extrinsic_R`。
-- PCD：`pcd_save/pcd_save_en` 和 `pcd_save/interval`。ROS 2 默认 interval
-  为 50，合法范围为 `[1, 100]`；ROS 1 的 `-1` 无界累积在 ROS 2 中被拒绝。
+- PCD：`pcd_save/pcd_save_en` 和 `pcd_save/interval`。默认 interval
+  为 50，合法范围为 `[1, 100]`；无界累积值 `-1` 被拒绝。
 
 整数和浮点参数先使用 ROS 2 INTEGER/DOUBLE，再检查目标 C++ 类型范围；
 数组维数、有限性和算法约束在构造前校验。核心配置成功构造后才创建运行
@@ -205,7 +209,7 @@ specific force `g` 和 `rad/s`；不旋转或换算单位。两个目标 RMW 的
 适配层不能访问或修改这些内部 owner，只读取 `CoreState::map_memory` 值快照。
 
 上述上界仍不覆盖 DDS/Driver2 缓冲、第三方库、其他进程、输出文件总数或
-累计磁盘占用，也不证明任意输入、RMW、机器或 72 小时运行的通用 RSS 上界。
+累计磁盘占用，也不证明任意输入、RMW、机器或长期运行的通用 RSS 上界。
 
 ## 模块契约
 
@@ -225,19 +229,3 @@ specific force `g` 和 `rad/s`；不旋转或换算单位。两个目标 RMW 的
 源码中的每个函数/方法注释说明其作用和关键接口；模块级注释集中说明线程、
 单位、生命周期、错误语义和禁止跨模块调用。修改职责时必须同步更新这些
 契约，而不是让调用方依赖 `src/` 内部状态。
-
-## ROS 1 回归
-
-第六期仍没有删除或异步化 ROS 1。验证 ROS 2 后仍需在已 source ROS 1 与
-`livox_ros_driver` 的全新 catkin 工作区运行：
-
-```bash
-catkin_make -DCMAKE_BUILD_TYPE=Release
-catkin_make run_tests
-catkin_test_results --all build/test_results
-catkin_make install
-```
-
-冻结结果为精确 8 项 xUnit、0 error/failure/skip，32 参数、8 topic 和接口
-摘要 `536b0d4958ef`。这证明当前阶段仍保留 ROS 1 回归入口，不表示
-ROS 1 与 ROS 2 将被永久双栈维护，也不表示 ROS 1 已退役。
