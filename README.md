@@ -19,7 +19,10 @@ session、四类控制事件、固定 `Q+2` 结果池、只读移动租约及按
 均已实现并通过安装 consumer、数值组合、并发/生命周期、Sanitizer、
 ROS 1 和真实录包验证。第五期又新增独立 `fast_lio_ros2` ament consumer，
 完成有界结果交接、单输出线程、ROS/TF、Path/PCD/timing/log、launch 和
-RViz 2 的纵向闭环。ROS 1 仍使用同步内部入口并继续作为冻结回归。
+RViz 2 的纵向闭环。第六期进一步固定地图物理节点和 ikd 重建日志上界，
+消除五近邻/点面匹配热路径的可避免分配，约束冷会话替换峰值，并使 ROS 2
+Path、PCD、状态和 timing 输出复用有界保留缓冲。ROS 1 仍使用同步内部入口
+并继续作为冻结回归。
 
 一期最后代码提交为
 `3ad1f98027316fd3a5b05f2bff11351b799d404e`，完整一期交付由 annotated tag
@@ -76,6 +79,13 @@ V15a/V15b 和归档记录见
 整改完整交付由主题
 `milestone(phase5-review-fix): archive anonymous review remediation` 的本地
 Git 里程碑唯一定位。
+
+第六期实现检查点为 `168faab64145720d1ec8d07110185a6098ae0199`，主题为
+`refactor(phase6): bound map and process memory`。地图/ikd-Tree、公开容量
+fault、会话所有权、安装后进程证据和缩减复验边界见
+[六期重构任务](重构文档/重构执行文档/归档/六期重构任务.md)。最终格式化修复后
+只重跑相关单测和一次 CycloneDDS 600 秒长测；未把未重跑的 Fast DDS、
+无输入对照或三次重复写成新证据。
 
 ## Related Works and Extended Application
 
@@ -241,13 +251,13 @@ cmake --build build/core --parallel
 cmake -E chdir build/core ctest --output-on-failure
 ```
 
-The no-ROS suite currently contains 13 tests, including public headers,
-lifecycle/session/fault/concurrency behavior, the fixed result pool, numerical
-equivalence, long-run capacity, fixture hashes, and a source-tree-external
-installed consumer. The thirteenth test verifies the Phase 4 manifests and
-expected selectors, then replays every synchronous oracle once with the
-explicit Python 3 interpreter; the dedicated acceptance command keeps the
-three-repetition gate.
+The Phase-6 Release configuration currently registers 29 no-ROS tests with no
+disabled entries. They cover public headers, lifecycle/session/fault and
+concurrency behavior, the fixed result pool, numerical equivalence, bounded
+ikd rebuild/query storage, map/session memory envelopes, fixture hashes, and a
+source-tree-external installed consumer. Long memory repetitions remain
+serial acceptance tests; a quick `ctest` run should not be described as the
+full memory matrix.
 
 The frontend policy defaults are C++ `SensorFrontendConfig` fields and do not
 add ROS parameters:
@@ -258,6 +268,17 @@ add ROS parameters:
 | `max_points_per_frame` | Source points in one LiDAR frame | 80000 | inclusive |
 | `max_points_including_pending` | Source points, queued plus pending | 400000 | inclusive |
 | `max_imu_samples` | Queued IMU samples | 1000 | inclusive |
+
+`MappingConfig::maximum_published_map_nodes` is another construction-only
+boundary. Its accepted range is `80000..500000` and its default is `500000`.
+The sum of non-sentinel nodes owned by the published tree, an asynchronous
+rebuild candidate, and a detached old tree is limited to twice that value.
+`FastLioCore::state()` reports a read-only `MapMemoryStatistics` snapshot.
+Capacity detected before mutation is rejected atomically; capacity detected
+after a partial map commit latches `TerminalFaultReason::kMapCapacity` and the
+session is not reused. This setting does not change the normal FAST-LIO2 map
+movement, voxel selection, nearest-neighbor order, or insertion/deletion
+algorithm within the accepted domain.
 
 Only the LiDAR frame and total-point limits count pending storage.
 Self-synchronization defaults to disabled and the fixed LiDAR-to-IMU offset
@@ -544,6 +565,13 @@ Use `rviz:=false` for the node alone. Output defaults to
 `ROS_HOME` is unset. ROS 2 rejects `pcd_save/interval=-1`; its default is 50
 and its accepted range is `[1,100]`. Full usage and fault/memory boundaries are
 in the [package README](ros2/fast_lio_ros2/README.md#队列故障与内存边界).
+
+In the final Phase-6 CycloneDDS run, the installed node completed a 60-second
+warmup and 600-second evaluation with 3000 samples and 130 cold session
+replacements. RSS/PSS P99 were `40976/34117 KiB`; their 95% slope upper bounds
+were `41.60/41.88 KiB/min`. These figures describe only the tested host,
+dependencies, input driver and RMW. Driver2, DDS internals, other processes,
+total output-disk use and untested RMW/distributions are outside this bound.
 
 ## 4. Run the Mid-360 ROS 1 regression entry
 

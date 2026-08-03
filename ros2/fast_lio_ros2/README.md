@@ -17,6 +17,13 @@ livox_ros_driver2 1.2.6、Livox-SDK2 v1.3.1 上实测；CycloneDDS 1.3.4 为
 主路径，Fast DDS 6.2.10 完成交叉端到端验证。该结果不能外推为全部 ROS 2
 发行版、RMW、Driver2 版本或操作系统均已通过。
 
+第六期最终 CycloneDDS 进程验收在同一类安装环境完成 60 秒预热和 600 秒
+评估：3000 个 200 ms 样本、20 个非重叠趋势窗口、130 次冷会话替换。
+RSS 最大/P99 为 `40980/40976 KiB`，95% 斜率上界 `41.60 KiB/min`；PSS
+最大/P99 为 `34121/34117 KiB`，斜率上界 `41.88 KiB/min`。这些是具体环境
+证据，不是跨机器或 RMW 的生产硬上限。按用户缩测授权，最后一项格式化
+修复后未再执行三次重复、无输入对照或 Fast DDS 长测。
+
 约 87.54 秒的用户录包以 1.0× 验证了 874 帧 LiDAR、17479 条 IMU 和
 871 个 ROS 2 输出结果，但录包没有独立真值且不随 clone 分发。它不证明
 定量定位精度、跨场景鲁棒性或 72 小时稳定性。TSan 因宿主运行时不可用；
@@ -122,6 +129,12 @@ sink 故障而非成功终止时，会先发布 terminal snapshot，再一次性
 文件和 ROS publisher，因此非法核心配置不会截断上一轮日志。算法和输出
 参数不支持运行期更新，parameter callback 会拒绝此类修改。
 
+ROS 2 的 32 项冻结参数没有新增地图容量参数；它使用公开核心
+`MappingConfig::maximum_published_map_nodes` 的默认值 `500000`。需要不同
+上限的非 ROS consumer 可在构造期使用公开范围 `80000..500000`。安装节点
+通过结构化 `map_statistics` 日志报告已发布节点、同时存活节点及高水位、
+两倍节点上限、重建日志高水位和 262144 槽上限，不提供运行期修改接口。
+
 ### Topic、frame 与 QoS
 
 所有实体使用 KEEP_LAST、VOLATILE、AUTOMATIC liveliness，deadline 和
@@ -170,10 +183,14 @@ specific force `g` 和 `rad/s`；不旋转或换算单位。两个目标 RMW 的
 - Path 每个 session 最多保留最近 1000 个 pose。PCD 单段最多 100 个保留
   结果且最多 1000000 点；文件名为
   `PCD/scans_<session_id>_<segment_index>.pcd`，session 切换或正常关闭会
-  flush 非空段。单帧超过点数上限会受控失败。
+  flush 非空段。单帧超过点数上限会受控失败。Path 的工作/候选 vector 和
+  PCD 点/header 容器都复用既有容量；PCD 由原生文件描述符按 header、点行
+  顺序写入，不构造完整段文本副本。
 - `Log/mat_pre.txt` 始终按保留结果流式写；启用
   `runtime_pos_log_enable` 后另写 `mat_out.txt`、`pos_log.txt` 和
   `fast_lio_time_log.csv`。`dbg.txt` 保持有限空文件，旧 `imu.txt` 不创建。
+  四个当前行字符串由唯一输出消费者复用，浮点格式保持既有精度和字段顺序，
+  不为每个结果创建临时字符串流。
   运行日志契约包含 29 个可达 reason，只保留固定计数、限频状态和最新诊断，
   不保存进程全历史。
 - `common/output_directory` 非空时解析为绝对输出根；为空时优先使用
@@ -181,9 +198,14 @@ specific force `g` 和 `rad/s`；不旋转或换算单位。两个目标 RMW 的
   `Log/` 与 `PCD/` 在该根下创建，打开、写入或 final flush 失败均在 terminal
   snapshot 后关闭节点 context，并使进程非零退出。
 
-这些上界只覆盖适配层自己拥有的结果/事件队列、Path、单个 PCD 段和
-流式状态。它们不覆盖核心地图与 ikd-Tree、DDS/Driver2 缓冲、第三方库、
-输出文件总数或磁盘占用，也不证明完整进程 RSS 随任意长期运行有界。
+公开核心另约束地图与 ikd-Tree：已发布树最多
+`maximum_published_map_nodes` 个非哨兵节点，同时存活的已发布树、重建
+候选和待删旧树节点合计不超过其两倍，重建日志固定 262144 槽；预检拒绝
+不改地图，部分提交后容量故障进入 `kMapCapacity` TerminalFault。ROS 2
+适配层不能访问或修改这些内部 owner，只读取 `CoreState::map_memory` 值快照。
+
+上述上界仍不覆盖 DDS/Driver2 缓冲、第三方库、其他进程、输出文件总数或
+累计磁盘占用，也不证明任意输入、RMW、机器或 72 小时运行的通用 RSS 上界。
 
 ## 模块契约
 
@@ -195,8 +217,8 @@ specific force `g` 和 `rad/s`；不旋转或换算单位。两个目标 RMW 的
 | `output_worker` | 唯一线程选择来源、提交水位、执行故障截断，并在 snapshot 后发出一次 completion | 乱序消费、失败后重试/继续、从其他线程调用 sink、直接停止并 join 自身 |
 | `result_adapter` | 在 sink bit 0 前准备 ROS 消息和文件行，无外部副作用 | publish、写文件、保留结果视图或修改队列 |
 | `ros_output_publisher` | 只在输出线程发布已准备消息和 TF | 消息转换、Path/PCD/日志、从核心或输入 callback 发布 |
-| `runtime_output` | 独占 Path、PCD 段和状态/timing 文件状态 | ROS publish、日志策略、访问核心或 output channel 内部状态 |
-| `runtime_logger` | 独占稳定 reason/level/throttle/session 计数 | 递归记录 log-sink failure；修改运行输出或核心 |
+| `runtime_output` | 独占并复用 Path 候选、PCD 点/header 和当前状态/timing 行；以串行文件接口提交 | ROS publish、日志策略、访问核心/channel 内部状态；跨下一次 prepare 保留候选引用 |
+| `runtime_logger` | 独占稳定 reason/level/throttle/session 计数，并按值记录公开地图统计 | 递归记录 log-sink failure；修改运行输出、核心或地图状态 |
 | `production_output_sink` | 按冻结顺序组合窄 publisher/output/logger 接口 | 绕过 output worker、改变 sink 顺序或隐藏部分副作用 |
 | `fast_lio_node` | 先校验核心配置，再组装运行输出、ROS 实体、channel、worker 和生命周期；worker 故障时关闭输入及自身 context | 拥有算法状态；配置失败前创建输出副作用；在 callback 做转换后的重工作或等待；管理 Driver2 |
 
@@ -206,7 +228,7 @@ specific force `g` 和 `rad/s`；不旋转或换算单位。两个目标 RMW 的
 
 ## ROS 1 回归
 
-第五期没有删除或异步化 ROS 1。验证 ROS 2 后仍需在已 source ROS 1 与
+第六期仍没有删除或异步化 ROS 1。验证 ROS 2 后仍需在已 source ROS 1 与
 `livox_ros_driver` 的全新 catkin 工作区运行：
 
 ```bash
@@ -217,5 +239,5 @@ catkin_make install
 ```
 
 冻结结果为精确 8 项 xUnit、0 error/failure/skip，32 参数、8 topic 和接口
-摘要 `536b0d4958ef`。这证明第五期没有破坏当前 ROS 1 回归入口，不表示
+摘要 `536b0d4958ef`。这证明当前阶段仍保留 ROS 1 回归入口，不表示
 ROS 1 与 ROS 2 将被永久双栈维护，也不表示 ROS 1 已退役。
