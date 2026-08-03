@@ -1,6 +1,7 @@
 #ifndef FAST_LIO_CORE_FAST_LIO_CORE_TEST_ACCESS_HPP
 #define FAST_LIO_CORE_FAST_LIO_CORE_TEST_ACCESS_HPP
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -14,8 +15,9 @@ namespace testing {
 /**
  * Source-only read and lease access to a testable FastLioCore instance.
  *
- * The access class can observe the pool and acquire an ordinary public lease;
- * it cannot mutate a result slot, lifecycle state, session, or free list.
+ * The access class can observe the pool, acquire an ordinary public lease,
+ * and prebuild a deterministic private map while the worker is idle. It
+ * cannot mutate a result slot, lifecycle state, session ID, or free list.
  */
 class FastLioCoreTestAccess {
  public:
@@ -25,6 +27,11 @@ class FastLioCoreTestAccess {
   // Copies pool observations, or returns no value before/after pool ownership.
   static std::optional<ResultPoolTestSnapshot> resultPoolSnapshot(
       const FastLioCore& core);
+
+  // Builds a deterministic full physical map while the test worker is idle.
+  static void rebuildCurrentMap(
+      FastLioCore& core,
+      std::size_t point_count);
 };
 
 /**
@@ -46,6 +53,7 @@ enum class StartupFailurePoint {
 enum class WorkerFailurePoint {
   kMappingPreflightInvalidInput,
   kLateMapCommit,
+  kMapCapacity,
   kInternalInvariant,
 };
 
@@ -61,6 +69,7 @@ enum class LifecycleBlockPoint {
   kGroupReadyBeforeMapping,
   kMapping,
   kSessionReplacementConstruction,
+  kSessionReplacementCommittedBeforeOldRelease,
   kAfterStartupCommitBeforeReturn,
 };
 
@@ -84,6 +93,11 @@ struct CoreWorkerTestSnapshot {
   std::uint64_t lidar_bootstraps_applied = 0;
   std::uint64_t imu_bootstraps_applied = 0;
   std::uint64_t self_sync_bootstraps_applied = 0;
+  std::uint64_t session_owners_constructed = 0;
+  std::uint64_t session_owners_destroyed = 0;
+  std::uint64_t live_session_owners = 0;
+  std::uint64_t maximum_session_owners = 0;
+  std::uint64_t maximum_old_session_release_microseconds = 0;
 };
 
 // Clears every pending failure, block, and observation in the testable core.

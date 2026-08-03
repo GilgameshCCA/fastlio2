@@ -13,6 +13,22 @@ namespace {
 using namespace fast_lio::core;
 using namespace fast_lio::install_test;
 
+// Returns whether one installed map-memory snapshot obeys its fixed bounds.
+bool mapMemoryWithinBounds(const MapMemoryStatistics& memory) {
+  return memory.live_nodes_limit > 0U &&
+      memory.rebuild_log_operations_limit > 0U &&
+      memory.live_nodes ==
+          memory.published_nodes +
+              memory.rebuild_candidate_nodes +
+              memory.detached_old_pending_delete_nodes &&
+      memory.live_nodes <= memory.live_nodes_high_water &&
+      memory.live_nodes_high_water <= memory.live_nodes_limit &&
+      memory.rebuild_log_operations <=
+          memory.rebuild_log_operations_high_water &&
+      memory.rebuild_log_operations_high_water <=
+          memory.rebuild_log_operations_limit;
+}
+
 /**
  * Two-party barrier used only to launch public start() calls together.
  */
@@ -71,6 +87,13 @@ void verifyIndependentInstances() {
   first_queue.waitForCallbacks(3);
   second_queue.waitForCallbacks(3);
 
+  const CoreState first_running = first.state();
+  const CoreState second_running = second.state();
+  requireConsumer(
+      mapMemoryWithinBounds(first_running.map_memory) &&
+          mapMemoryWithinBounds(second_running.map_memory),
+      "installed map-memory statistics exceeded their bounds");
+
   first.stop();
   second.stop();
   requireConsumer(
@@ -80,6 +103,8 @@ void verifyIndependentInstances() {
           second.state().outputs.delivered_frame_results >= 3 &&
           first.state().outputs.pool_exhausted_frame_results == 0 &&
           second.state().outputs.pool_exhausted_frame_results == 0 &&
+          first.state().map_memory.live_nodes_limit == 0U &&
+          second.state().map_memory.live_nodes_limit == 0U &&
           first_queue.size() == 2 &&
           second_queue.size() == 2 &&
           first_queue.droppedOldestCount() + first_queue.size() ==
@@ -133,6 +158,7 @@ void verifyPrecommitRetryAndStableStates() {
   FastLioCore core(makeConsumerConfig(1));
   requireConsumer(
       core.state().lifecycle == CoreLifecycle::kCreated &&
+          core.state().map_memory.live_nodes_limit == 0U &&
           core.pushImu(makeConsumerImu(0.0)).status ==
               InputStatus::kNotRunning &&
           core.setResultCallback(

@@ -243,6 +243,7 @@ enum class TerminalFaultReason {
   kInternalInvariant,
   kResultCallbackException,
   kEventCallbackException,
+  kMapCapacity,
 };
 
 /**

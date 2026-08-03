@@ -51,6 +51,15 @@ void recordWorkerIdleWait();
 // Increments one selected worker observation atomically.
 void recordWorkerObservation(CoreWorkerObservation observation);
 
+// Records one partially or fully constructed test-session owner.
+void recordSessionOwnerConstructed();
+
+// Records destruction after every session-owned module has been released.
+void recordSessionOwnerDestroyed();
+
+// Starts timing the committed old-session reset performed by the worker.
+void beginOldSessionReleaseMeasurement();
+
 }  // namespace testing
 }  // namespace core
 }  // namespace fast_lio

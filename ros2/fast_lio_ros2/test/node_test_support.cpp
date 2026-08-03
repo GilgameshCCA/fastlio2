@@ -46,6 +46,54 @@ core::ImuSample makeMappingImu(double timestamp_seconds) {
       {0.0, 0.0, 0.0}};
 }
 
+// Creates 80000 unique map voxels in one bounded spatial slab.
+core::Mid360Frame makeCapacityFrame(
+    const double timestamp_seconds,
+    const std::size_t batch) {
+  constexpr std::size_t kAxisPoints = 100U;
+  constexpr std::size_t kLayerPoints =
+      kAxisPoints * kAxisPoints;
+  constexpr std::size_t kFramePoints = 80000U;
+  core::Mid360Frame frame;
+  frame.timestamp_seconds = timestamp_seconds;
+  frame.points.reserve(kFramePoints);
+  const float x_center =
+      (static_cast<float>(batch) - 3.0F) * 80.0F;
+  for (std::size_t index = 0U; index < kFramePoints; ++index) {
+    const std::size_t x = index % kAxisPoints;
+    const std::size_t y = (index / kAxisPoints) % kAxisPoints;
+    const std::size_t z = index / kLayerPoints;
+    frame.points.push_back(core::Mid360Point{
+        x_center + (static_cast<float>(x) - 50.0F) * 0.6F,
+        (static_cast<float>(y) - 50.0F) * 0.6F,
+        2.0F + static_cast<float>(z) * 0.6F,
+        static_cast<std::uint8_t>(index % 255U),
+        0x10,
+        static_cast<std::uint8_t>(index % 4U),
+        0U});
+  }
+  return frame;
+}
+
+// Waits for one submitted capacity frame to produce output or terminate.
+void waitForCapacityFrame(
+    core::FastLioCore& core,
+    const std::uint64_t prior_results) {
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while (true) {
+    const core::CoreState state = core.state();
+    if (state.lifecycle == core::CoreLifecycle::kTerminal ||
+        state.outputs.delivered_frame_results > prior_results) {
+      return;
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      throw std::runtime_error("map-capacity frame processing timed out");
+    }
+    std::this_thread::yield();
+  }
+}
+
 // Feeds enough real groups to prove the current session has passed its anchor.
 void waitForMappedResult(core::FastLioCore& core) {
   const std::uint64_t prior_result_count =
@@ -81,6 +129,28 @@ void waitForMappedResult(core::FastLioCore& core) {
     }
     std::this_thread::yield();
   }
+}
+
+// Waits until setup results stop advancing before the capacity workload.
+void waitForResultQuiescence(core::FastLioCore& core) {
+  auto stable_since = std::chrono::steady_clock::now();
+  std::uint64_t observed =
+      core.state().outputs.delivered_frame_results;
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (std::chrono::steady_clock::now() < deadline) {
+    const std::uint64_t current =
+        core.state().outputs.delivered_frame_results;
+    if (current != observed) {
+      observed = current;
+      stable_since = std::chrono::steady_clock::now();
+    } else if (std::chrono::steady_clock::now() - stable_since >=
+               std::chrono::milliseconds(250)) {
+      return;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  throw std::runtime_error("core mapping setup did not become quiescent");
 }
 
 }  // namespace
@@ -210,6 +280,51 @@ core::StartResult startCoreWithEventOverflow(core::FastLioCore& core) {
     }
   }
   throw std::runtime_error("core event overflow setup did not fill FIFO");
+}
+
+// Starts the core and reaches its real 500000-node limit through public input.
+core::StartResult startCoreWithMapCapacityFault(core::FastLioCore& core) {
+  const core::StartResult started = core.start();
+  if (started.status != core::StartStatus::kSuccess) {
+    return started;
+  }
+  waitForMappedResult(core);
+  if (core.pushImu(makeMappingImu(0.16)).status !=
+      core::InputStatus::kAccepted) {
+    throw std::runtime_error("core mapping setup tail IMU was rejected");
+  }
+  waitForResultQuiescence(core);
+  for (std::size_t batch = 0U; batch < 8U; ++batch) {
+    const core::CoreState before = core.state();
+    if (before.lifecycle == core::CoreLifecycle::kTerminal) {
+      break;
+    }
+    const double timestamp = 0.17 + static_cast<double>(batch) * 0.02;
+    if (core.pushLidar(makeCapacityFrame(timestamp, batch)).status !=
+        core::InputStatus::kAccepted ||
+        core.pushImu(makeMappingImu(timestamp + 0.01)).status !=
+        core::InputStatus::kAccepted) {
+      throw std::runtime_error("map-capacity public input was rejected early");
+    }
+    waitForCapacityFrame(
+        core, before.outputs.delivered_frame_results);
+  }
+  const core::CoreState faulted = core.state();
+  if (faulted.lifecycle != core::CoreLifecycle::kTerminal ||
+      faulted.terminal_fault != core::TerminalFaultReason::kMapCapacity) {
+    throw std::runtime_error(
+        "public map workload did not reach kMapCapacity: lifecycle=" +
+        std::to_string(static_cast<int>(faulted.lifecycle)) +
+        " reason=" +
+        std::to_string(faulted.terminal_fault.has_value()
+            ? static_cast<int>(*faulted.terminal_fault)
+            : -1) +
+        " published=" +
+        std::to_string(faulted.map_memory.published_nodes) +
+        " results=" +
+        std::to_string(faulted.outputs.delivered_frame_results));
+  }
+  return started;
 }
 
 }  // namespace test

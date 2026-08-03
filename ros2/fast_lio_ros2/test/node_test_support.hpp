@@ -48,6 +48,9 @@ rclcpp::NodeOptions makeFaultNodeTestOptions(
 // Starts the real core and fills its adapter event FIFO before worker start.
 core::StartResult startCoreWithEventOverflow(core::FastLioCore& core);
 
+// Starts the real core and drives its public map to the configured hard limit.
+core::StartResult startCoreWithMapCapacityFault(core::FastLioCore& core);
+
 }  // namespace test
 }  // namespace ros2
 }  // namespace fast_lio

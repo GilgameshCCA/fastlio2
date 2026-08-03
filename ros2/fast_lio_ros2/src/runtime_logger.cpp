@@ -184,6 +184,15 @@ bool RuntimeLogger::consumeFrame(
   map.values[3] = result.statistics.map_total_point_count_before_update;
   map.values[4] = result.statistics.inserted_point_count;
   map.values[5] = result.statistics.deleted_point_count;
+  map.metrics = {
+      static_cast<double>(counters.map_memory.published_nodes),
+      static_cast<double>(counters.map_memory.live_nodes),
+      static_cast<double>(counters.map_memory.live_nodes_high_water),
+      static_cast<double>(counters.map_memory.live_nodes_limit),
+      static_cast<double>(
+          counters.map_memory.rebuild_log_operations_high_water),
+      static_cast<double>(
+          counters.map_memory.rebuild_log_operations_limit)};
   return emit(map);
 }
 

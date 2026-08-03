@@ -81,6 +81,11 @@ std::unique_ptr<RuntimeOutput> RuntimeOutput::create(
         std::move(options), root, std::move(files));
     impl->path.header.frame_id = "camera_init";
     impl->path.header.stamp = impl->options.path_header_stamp;
+    impl->prepared_path.header = impl->path.header;
+    if (impl->options.path_enabled) {
+      impl->path.poses.reserve(kMaximumPathPoses);
+      impl->prepared_path.poses.reserve(kMaximumPathPoses);
+    }
     if (impl->options.pcd_enabled) {
       impl->pcd_points.reserve(kMaximumPcdPoints);
     }
@@ -155,6 +160,7 @@ RuntimeOutputStatus RuntimeOutput::resetSession(
   impl_->session_average_total = 0.0;
   impl_->previous_post_euler = {};
   impl_->path.poses.clear();
+  impl_->prepared_path.poses.clear();
   impl_->pcd_points.clear();
   impl_->pcd_frames = 0;
   impl_->pcd_segment_index = 1;
@@ -208,34 +214,38 @@ RuntimeOutputStatus RuntimeOutput::prepareResult(
     const std::uint64_t retained_index = impl_->session_retained + 1U;
     if (impl_->options.path_enabled && retained_index % 10U == 0U) {
       impl_->prepared.enabled_sink_mask |= sinkBit(4);
-      impl_->prepared.path = impl_->path;
+      impl_->prepared_path = impl_->path;
       geometry_msgs::msg::PoseStamped pose;
       pose.header = messages.odometry.header;
       pose.pose = messages.odometry.pose.pose;
-      if (impl_->prepared.path->poses.size() == kMaximumPathPoses) {
-        impl_->prepared.path->poses.erase(
-            impl_->prepared.path->poses.begin());
+      if (impl_->prepared_path.poses.size() == kMaximumPathPoses) {
+        impl_->prepared_path.poses.erase(
+            impl_->prepared_path.poses.begin());
       }
-      impl_->prepared.path->poses.push_back(std::move(pose));
+      impl_->prepared_path.poses.push_back(std::move(pose));
+      impl_->prepared.path = &impl_->prepared_path;
     }
 
     impl_->prepared_post_euler = detail::eulerDegrees(
         result.post_update_state.orientation_quaternion);
-    impl_->prepared_pre_row = detail::formatStateRow(
+    detail::formatStateRow(
         result.session_relative_lidar_begin_time_seconds,
         result.pre_update_state,
         impl_->previous_post_euler,
-        std::nullopt);
+        std::nullopt,
+        impl_->prepared_pre_row);
     if (impl_->options.position_log_enabled) {
-      impl_->prepared_post_row = detail::formatStateRow(
+      detail::formatStateRow(
           result.session_relative_lidar_begin_time_seconds,
           result.post_update_state,
           impl_->prepared_post_euler,
-          result.statistics.undistorted_point_count);
-      impl_->prepared_position_row = detail::formatPositionRow(
+          result.statistics.undistorted_point_count,
+          impl_->prepared_post_row);
+      detail::formatPositionRow(
           result.session_relative_lidar_begin_time_seconds,
-          result.post_update_state);
-      impl_->prepared_timing_row = detail::formatTimingRow(result);
+          result.post_update_state,
+          impl_->prepared_position_row);
+      detail::formatTimingRow(result, impl_->prepared_timing_row);
     } else {
       impl_->prepared_post_row.clear();
       impl_->prepared_position_row.clear();
@@ -288,7 +298,7 @@ RuntimeOutputStatus RuntimeOutput::commitPath() noexcept {
     return RuntimeOutputStatus::kInvalidResult;
   }
   try {
-    impl_->path = *impl_->prepared.path;
+    impl_->path = impl_->prepared_path;
   } catch (...) {
     return RuntimeOutputStatus::kPreparationFailed;
   }
@@ -303,6 +313,8 @@ RuntimeOutputSnapshot RuntimeOutput::snapshot() const noexcept {
       impl_->session_retained,
       impl_->last_delivery_sequence,
       impl_->path.poses.size(),
+      impl_->path.poses.capacity(),
+      impl_->prepared_path.poses.capacity(),
       impl_->pcd_frames,
       impl_->pcd_points.size(),
       impl_->pcd_written_segments,

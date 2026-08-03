@@ -28,6 +28,19 @@ using fast_lio::test_support::mappingFixtureDouble;
 using fast_lio::test_support::mappingFixtureSize;
 using fast_lio::test_support::requireMappingFixture;
 
+// Copies one fixture neighbor list into the production fixed-prefix value.
+LocalMapNeighbors fixedNeighbors(const PointVector& points) {
+  requireMappingFixture(
+      points.size() <=
+          static_cast<std::size_t>(
+              fast_lio::core::mapping::kNearestNeighborCount),
+      "fixture neighbor count exceeds the production fixed prefix");
+  LocalMapNeighbors result;
+  result.size = points.size();
+  std::copy(points.begin(), points.end(), result.points.begin());
+  return result;
+}
+
 // Uses the frozen point-field tolerance for one scalar.
 void requireNear(
     double actual,
@@ -285,11 +298,10 @@ void verifyTreeBoundary(const MappingFixture& fixture) {
   const auto& expected_distances =
       fixture.expected("tree_query_distance");
   requireMappingFixture(
-      nearest.points.size() == expected_points.size() &&
-      nearest.squared_distances.size() ==
-          expected_distances.size(),
+      nearest.size == expected_points.size() &&
+      nearest.size == expected_distances.size(),
       "tree query result count differs");
-  for (std::size_t index = 0; index < nearest.points.size(); ++index) {
+  for (std::size_t index = 0; index < nearest.size; ++index) {
     requirePoint(
         nearest.points[index],
         expected_points[index],
@@ -326,7 +338,7 @@ void verifyInsertionFaultLocations(const MappingFixture& fixture) {
     try {
       (void)downsampled_map.insert(
           {downsampled_point},
-          {PointVector{}},
+          {LocalMapNeighbors{}},
           false);
     } catch (const std::runtime_error&) {
       downsampled_fault = true;
@@ -356,7 +368,7 @@ void verifyInsertionFaultLocations(const MappingFixture& fixture) {
     try {
       (void)direct_map.insert(
           {direct_point},
-          {PointVector{distant_neighbor}},
+          {fixedNeighbors(PointVector{distant_neighbor})},
           true);
     } catch (const std::runtime_error&) {
       direct_fault = true;
@@ -382,8 +394,8 @@ void verifyInsertionCase(
 
   PointVector world_points{
       fixture.point(case_name, "scan_point")};
-  std::vector<PointVector> neighbors{
-      fixture.points(case_name, "neighbors")};
+  std::vector<LocalMapNeighbors> neighbors{
+      fixedNeighbors(fixture.points(case_name, "neighbors"))};
   const auto insertion = map.insert(
       world_points,
       neighbors,

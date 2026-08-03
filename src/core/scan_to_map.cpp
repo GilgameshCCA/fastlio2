@@ -1,6 +1,5 @@
 #include "scan_to_map.hpp"
 
-#include <pcl/filters/voxel_grid.h>
 #include <omp.h>
 
 #include <algorithm>
@@ -10,6 +9,14 @@
 namespace fast_lio {
 namespace core {
 namespace {
+
+// Rejects point counts outside the fixed mapping source domain.
+void requireSourcePointCapacity(const std::size_t point_count) {
+  if (point_count > kMaximumMappingSourcePoints) {
+    throw std::invalid_argument(
+        "scan-to-map source-point capacity exceeded");
+  }
+}
 
 // Returns one zeroed output point with only legacy-copied fields populated.
 mapping::Point transformedPoint(
@@ -72,17 +79,18 @@ ScanToMap::ScanToMap(
     LocalMap& local_map,
     bool estimate_extrinsics)
     : local_map_(local_map),
-      estimate_extrinsics_(estimate_extrinsics) {}
+      estimate_extrinsics_(estimate_extrinsics),
+      voxel_input_owner_(std::make_shared<ImuPointCloud>()) {}
 
-// Prewarms clouds and every point-indexed vector to the fixed source cap.
+// Prewarms every point-indexed container to the fixed source capacity.
 void ScanToMap::reserve(std::size_t maximum_source_points) {
+  requireSourcePointCapacity(maximum_source_points);
   downsampled_body_.points.reserve(maximum_source_points);
   downsampled_world_.points.reserve(maximum_source_points);
   normal_by_index_.reserve(maximum_source_points);
   effective_body_.reserve(maximum_source_points);
   effective_normals_.reserve(maximum_source_points);
   neighbors_.reserve(maximum_source_points);
-  squared_distances_.reserve(maximum_source_points);
   selected_.reserve(maximum_source_points);
   plane_attempted_.reserve(maximum_source_points);
   plane_accepted_.reserve(maximum_source_points);
@@ -92,21 +100,30 @@ void ScanToMap::reserve(std::size_t maximum_source_points) {
   absolute_residuals_.reserve(maximum_source_points);
 }
 
-// Runs the unchanged PCL VoxelGrid filter and prepares indexed scratch.
+// Borrows input for one reusable PCL VoxelGrid pass and prepares frame scratch.
 void ScanToMap::downsample(
     const ImuPointCloud& undistorted,
     double voxel_leaf_size) {
+  requireSourcePointCapacity(undistorted.size());
   if (!std::isfinite(voxel_leaf_size) ||
       voxel_leaf_size <= 0.0) {
     throw std::invalid_argument("invalid scan voxel leaf size");
   }
-  pcl::VoxelGrid<mapping::Point> filter;
-  filter.setLeafSize(
+  voxel_filter_.setLeafSize(
       static_cast<float>(voxel_leaf_size),
       static_cast<float>(voxel_leaf_size),
       static_cast<float>(voxel_leaf_size));
-  filter.setInputCloud(undistorted.makeShared());
-  filter.filter(downsampled_body_);
+  const ImuPointCloud::ConstPtr input_view(
+      voxel_input_owner_,
+      &undistorted);
+  try {
+    voxel_filter_.setInputCloud(input_view);
+    voxel_filter_.filter(downsampled_body_);
+  } catch (...) {
+    voxel_filter_.setInputCloud(voxel_input_owner_);
+    throw;
+  }
+  voxel_filter_.setInputCloud(voxel_input_owner_);
   resetFrameStorage(downsampled_body_.size());
 }
 
@@ -114,6 +131,7 @@ void ScanToMap::downsample(
 // Bypasses only the voxel filter for direct frozen measurement cases.
 void ScanToMap::setDownsampledPointsForTesting(
     const mapping::PointVector& points) {
+  requireSourcePointCapacity(points.size());
   downsampled_body_.clear();
   downsampled_body_.points = points;
   downsampled_body_.width =
@@ -131,7 +149,6 @@ void ScanToMap::resetFrameStorage(std::size_t point_count) {
   effective_body_.resize(point_count);
   effective_normals_.resize(point_count);
   neighbors_.resize(point_count);
-  squared_distances_.resize(point_count);
   selected_.assign(point_count, 0);
   plane_attempted_.assign(point_count, 0);
   plane_accepted_.assign(point_count, 0);
@@ -140,8 +157,8 @@ void ScanToMap::resetFrameStorage(std::size_t point_count) {
   residual_weights_.assign(point_count, 0.0F);
   absolute_residuals_.assign(point_count, 0.0F);
   for (std::size_t index = 0; index < point_count; ++index) {
-    neighbors_[index].clear();
-    squared_distances_[index].clear();
+    neighbors_[index].size = 0;
+    neighbors_[index].capacity_rejected = false;
   }
   effective_point_count_ = 0;
   callback_count_ = 0;
@@ -178,14 +195,12 @@ void ScanToMap::evaluate(
     if (data.converge) {
       LocalMapNeighbors nearest =
           local_map_.nearest(world);
-      neighbors_[index] = std::move(nearest.points);
-      squared_distances_[index] =
-          std::move(nearest.squared_distances);
+      neighbors_[index] = nearest;
       selected_[index] =
-          neighbors_[index].size() >=
+          neighbors_[index].size >=
               static_cast<std::size_t>(
                   mapping::kNearestNeighborCount) &&
-          squared_distances_[index][
+          neighbors_[index].squared_distances[
               static_cast<std::size_t>(
                   mapping::kNearestNeighborCount - 1)] <=
               mapping::kMaximumNeighborSquaredDistance;
@@ -198,7 +213,7 @@ void ScanToMap::evaluate(
     plane_attempted_[index] = 1;
     const bool plane_accepted = mapping::estimatePlane(
         plane,
-        neighbors_[index],
+        neighbors_[index].points,
         mapping::kPlaneThreshold);
     plane_accepted_[index] =
         static_cast<std::uint8_t>(plane_accepted);
@@ -238,6 +253,7 @@ void ScanToMap::evaluate(
     absolute_residuals_[index] =
         std::fabs(residual);
   }
+  local_map_.throwIfCapacityFaulted();
   effective_point_count_ = 0;
   double total_residual = 0.0;
   for (std::size_t index = 0; index < point_count; ++index) {
@@ -378,16 +394,23 @@ ScanToMap::pointSnapshots() const {
   for (std::size_t index = 0;
        index < result.size();
        ++index) {
-    result[index] = {
-        downsampled_world_.points[index],
-        neighbors_[index],
-        squared_distances_[index],
-        selected_[index] != 0,
-        plane_attempted_[index] != 0,
-        plane_accepted_[index] != 0,
-        planes_[index],
-        plane_residuals_[index],
-        residual_weights_[index]};
+    ScanToMapPointSnapshot& snapshot = result[index];
+    const LocalMapNeighbors& nearest = neighbors_[index];
+    snapshot.world_point = downsampled_world_.points[index];
+    snapshot.neighbors.assign(
+        nearest.points.begin(),
+        nearest.points.begin() +
+            static_cast<std::ptrdiff_t>(nearest.size));
+    snapshot.squared_distances.assign(
+        nearest.squared_distances.begin(),
+        nearest.squared_distances.begin() +
+            static_cast<std::ptrdiff_t>(nearest.size));
+    snapshot.selected = selected_[index] != 0;
+    snapshot.plane_attempted = plane_attempted_[index] != 0;
+    snapshot.plane_accepted = plane_accepted_[index] != 0;
+    snapshot.plane = planes_[index];
+    snapshot.plane_residual = plane_residuals_[index];
+    snapshot.residual_weight = residual_weights_[index];
   }
   return result;
 }

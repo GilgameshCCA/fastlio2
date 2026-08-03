@@ -6,8 +6,46 @@ Author: Yixi Cai
 email: yixicai@connect.hku.hk
 */
 
+namespace
+{
+// Releases one successfully acquired pthread mutex on every scope exit.
+class PthreadMutexGuard
+{
+public:
+    // Acquires the borrowed initialized mutex or throws on lock failure.
+    explicit PthreadMutexGuard(pthread_mutex_t &mutex)
+        : mutex_(&mutex)
+    {
+        const int result = pthread_mutex_lock(mutex_);
+        if (result != 0)
+            throw std::runtime_error("ikd pthread mutex lock failed");
+    }
+
+    // Releases the borrowed mutex after normal or exceptional completion.
+    ~PthreadMutexGuard()
+    {
+        pthread_mutex_unlock(mutex_);
+    }
+
+    // A guard cannot duplicate ownership of one acquired mutex.
+    PthreadMutexGuard(const PthreadMutexGuard &) = delete;
+    // A guard cannot replace its acquired mutex ownership.
+    PthreadMutexGuard &operator=(const PthreadMutexGuard &) = delete;
+
+private:
+    pthread_mutex_t *mutex_;
+};
+}
+
+// Constructs one empty tree and starts its owned background rebuild worker.
 template <typename PointType>
-KD_TREE<PointType>::KD_TREE(float delete_param, float balance_param, float box_length)
+KD_TREE<PointType>::KD_TREE(
+    float delete_param,
+    float balance_param,
+    float box_length,
+    std::size_t maximum_published_node_count)
+    : maximum_published_nodes(maximum_published_node_count),
+      maximum_live_nodes(maximum_published_node_count * 2U)
 {
     delete_criterion_param = delete_param;
     balance_criterion_param = balance_param;
@@ -17,15 +55,14 @@ KD_TREE<PointType>::KD_TREE(float delete_param, float balance_param, float box_l
     start_thread();
 }
 
+// Joins the worker before releasing every node, sentinel, queue, and vector.
 template <typename PointType>
 KD_TREE<PointType>::~KD_TREE()
 {
     stop_thread();
     Delete_Storage_Disabled = true;
-    delete_tree_nodes(&Root_Node);
+    delete_tree_nodes(&Root_Node, NodeOwnership::Published);
     release_static_root_node();
-    PointVector().swap(PCL_Storage);
-    Rebuild_Logger.clear();
 }
 
 
@@ -38,6 +75,7 @@ void KD_TREE<PointType>::InitializeKDTree(float delete_param, float balance_para
     set_downsample_param(box_length);
 }
 
+// Initializes one detached node and its per-node deferred-propagation mutex.
 template <typename PointType>
 void KD_TREE<PointType>::InitTreeNode(KD_TREE_NODE *root)
 {
@@ -63,317 +101,502 @@ void KD_TREE<PointType>::InitTreeNode(KD_TREE_NODE *root)
     root->need_push_down_to_left = false;
     root->need_push_down_to_right = false;
     root->point_downsample_deleted = false;
-    root->working_flag = false;
     pthread_mutex_init(&(root->push_down_mutex_lock), NULL);
 }
 
+// Advances the monotonic simultaneous-node high-water mark.
 template <typename PointType>
-int KD_TREE<PointType>::size()
+void KD_TREE<PointType>::update_live_node_high_water(
+    const std::size_t live_count)
 {
-    int s = 0;
-    if (Rebuild_Ptr == nullptr || *Rebuild_Ptr != Root_Node)
+    std::size_t observed =
+        live_node_high_water.load(std::memory_order_relaxed);
+    while (observed < live_count &&
+           !live_node_high_water.compare_exchange_weak(
+               observed,
+               live_count,
+               std::memory_order_release,
+               std::memory_order_relaxed))
     {
-        if (Root_Node != nullptr)
-        {
-            return Root_Node->TreeSize;
-        }
-        else
-        {
-            return 0;
-        }
-    }
-    else
-    {
-        if (!pthread_mutex_trylock(&working_flag_mutex))
-        {
-            s = Root_Node->TreeSize;
-            pthread_mutex_unlock(&working_flag_mutex);
-            return s;
-        }
-        else
-        {
-            return Treesize_tmp;
-        }
     }
 }
 
+// Advances the monotonic combined deleted-cache high-water mark.
+template <typename PointType>
+void KD_TREE<PointType>::update_deleted_point_cache_high_water(
+    const std::size_t cache_count)
+{
+    std::size_t observed =
+        deleted_point_cache_high_water.load(std::memory_order_relaxed);
+    while (observed < cache_count &&
+           !deleted_point_cache_high_water.compare_exchange_weak(
+               observed,
+               cache_count,
+               std::memory_order_release,
+               std::memory_order_relaxed))
+    {
+    }
+}
+
+// Reserves both one ownership slot and one simultaneous-live slot before new.
+template <typename PointType>
+typename KD_TREE<PointType>::KD_TREE_NODE *
+KD_TREE<PointType>::create_tree_node(const NodeOwnership ownership)
+{
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+    if (ownership == NodeOwnership::Published &&
+        fail_next_published_node_allocation_for_testing_flag.exchange(
+            false,
+            std::memory_order_acq_rel))
+    {
+        node_capacity_fault.store(true, std::memory_order_release);
+        throw std::length_error("injected ikd published-node allocation failure");
+    }
+#endif
+    const std::lock_guard<std::mutex> statistics_lock(
+        node_statistics_mutex);
+    std::atomic<std::size_t> *owner_count = &published_node_count;
+    if (ownership == NodeOwnership::RebuildCandidate)
+        owner_count = &rebuild_candidate_node_count;
+    else if (ownership == NodeOwnership::DetachedOld)
+        owner_count = &detached_old_node_count;
+
+    std::size_t owned = owner_count->load(std::memory_order_acquire);
+    while (owned < maximum_published_nodes &&
+           !owner_count->compare_exchange_weak(
+               owned,
+               owned + 1U,
+               std::memory_order_acq_rel,
+               std::memory_order_acquire))
+    {
+    }
+    if (owned >= maximum_published_nodes)
+    {
+        node_capacity_fault.store(true, std::memory_order_release);
+        throw std::length_error("ikd node owner capacity exhausted");
+    }
+
+    std::size_t live = live_node_count.load(std::memory_order_acquire);
+    while (live < maximum_live_nodes &&
+           !live_node_count.compare_exchange_weak(
+               live,
+               live + 1U,
+               std::memory_order_acq_rel,
+               std::memory_order_acquire))
+    {
+    }
+    if (live >= maximum_live_nodes)
+    {
+        owner_count->fetch_sub(1U, std::memory_order_acq_rel);
+        node_capacity_fault.store(true, std::memory_order_release);
+        throw std::length_error("ikd simultaneous node capacity exhausted");
+    }
+
+    try
+    {
+        KD_TREE_NODE *node = new KD_TREE_NODE;
+        update_live_node_high_water(live + 1U);
+        return node;
+    }
+    catch (...)
+    {
+        live_node_count.fetch_sub(1U, std::memory_order_acq_rel);
+        owner_count->fetch_sub(1U, std::memory_order_acq_rel);
+        throw;
+    }
+}
+
+// Destroys one accounted node and releases both ownership counters.
+template <typename PointType>
+void KD_TREE<PointType>::destroy_tree_node(
+    KD_TREE_NODE *node,
+    const NodeOwnership ownership)
+{
+    const std::lock_guard<std::mutex> statistics_lock(
+        node_statistics_mutex);
+    delete node;
+    if (ownership == NodeOwnership::RebuildCandidate)
+        rebuild_candidate_node_count.fetch_sub(1U, std::memory_order_acq_rel);
+    else if (ownership == NodeOwnership::DetachedOld)
+        detached_old_node_count.fetch_sub(1U, std::memory_order_acq_rel);
+    else
+        published_node_count.fetch_sub(1U, std::memory_order_acq_rel);
+    live_node_count.fetch_sub(1U, std::memory_order_acq_rel);
+}
+
+// Reclassifies the two subtrees published by one atomic pointer replacement.
+template <typename PointType>
+void KD_TREE<PointType>::publish_rebuild_node_counts(
+    const std::size_t old_count,
+    const std::size_t new_count)
+{
+    const std::lock_guard<std::mutex> statistics_lock(
+        node_statistics_mutex);
+    rebuild_candidate_node_count.fetch_sub(
+        new_count,
+        std::memory_order_acq_rel);
+    published_node_count.fetch_sub(old_count, std::memory_order_acq_rel);
+    published_node_count.fetch_add(new_count, std::memory_order_acq_rel);
+    detached_old_node_count.fetch_add(old_count, std::memory_order_acq_rel);
+}
+
+// Reserves one combined deleted-cache slot before appending its copied value.
+template <typename PointType>
+void KD_TREE<PointType>::record_deleted_point(
+    PointVector &storage,
+    const PointType &point)
+{
+    const std::lock_guard<std::mutex> statistics_lock(
+        node_statistics_mutex);
+    std::size_t count =
+        deleted_point_cache_count.load(std::memory_order_acquire);
+    while (count < maximum_published_nodes &&
+           !deleted_point_cache_count.compare_exchange_weak(
+               count,
+               count + 1U,
+               std::memory_order_acq_rel,
+               std::memory_order_acquire))
+    {
+    }
+    if (count >= maximum_published_nodes)
+    {
+        node_capacity_fault.store(true, std::memory_order_release);
+        return;
+    }
+    try
+    {
+        storage.push_back(point);
+        update_deleted_point_cache_high_water(count + 1U);
+    }
+    catch (...)
+    {
+        deleted_point_cache_count.fetch_sub(1U, std::memory_order_acq_rel);
+        throw;
+    }
+}
+
+// Appends one copied point with a final growth step clamped to the hard limit.
+template <typename PointType>
+void KD_TREE<PointType>::append_bounded_point(
+    PointVector &storage,
+    const PointType &point)
+{
+    if (storage.size() >= maximum_published_nodes)
+        throw std::length_error("ikd point scratch capacity exhausted");
+    if (storage.size() == storage.capacity())
+    {
+        const std::size_t growth = storage.capacity() == 0U
+            ? 1U
+            : min(
+                  storage.capacity(),
+                  maximum_published_nodes - storage.capacity());
+        storage.reserve(storage.capacity() + growth);
+    }
+    storage.push_back(point);
+}
+
+// Copies the published physical-node count under the shared tree lock.
+template <typename PointType>
+int KD_TREE<PointType>::size()
+{
+    const std::shared_lock<std::shared_mutex> tree_lock(tree_state_mutex);
+    return Root_Node == nullptr ? 0 : Root_Node->TreeSize;
+}
+
+// Copies the published spatial bounds while replacement is excluded.
 template <typename PointType>
 BoxPointType KD_TREE<PointType>::tree_range()
 {
-    BoxPointType range;
-    if (Rebuild_Ptr == nullptr || *Rebuild_Ptr != Root_Node)
+    const std::shared_lock<std::shared_mutex> tree_lock(tree_state_mutex);
+    BoxPointType range{};
+    if (Root_Node != nullptr)
     {
-        if (Root_Node != nullptr)
-        {
-            range.vertex_min[0] = Root_Node->node_range_x[0];
-            range.vertex_min[1] = Root_Node->node_range_y[0];
-            range.vertex_min[2] = Root_Node->node_range_z[0];
-            range.vertex_max[0] = Root_Node->node_range_x[1];
-            range.vertex_max[1] = Root_Node->node_range_y[1];
-            range.vertex_max[2] = Root_Node->node_range_z[1];
-        }
-        else
-        {
-            memset(&range, 0, sizeof(range));
-        }
-    }
-    else
-    {
-        if (!pthread_mutex_trylock(&working_flag_mutex))
-        {
-            range.vertex_min[0] = Root_Node->node_range_x[0];
-            range.vertex_min[1] = Root_Node->node_range_y[0];
-            range.vertex_min[2] = Root_Node->node_range_z[0];
-            range.vertex_max[0] = Root_Node->node_range_x[1];
-            range.vertex_max[1] = Root_Node->node_range_y[1];
-            range.vertex_max[2] = Root_Node->node_range_z[1];
-            pthread_mutex_unlock(&working_flag_mutex);
-        }
-        else
-        {
-            memset(&range, 0, sizeof(range));
-        }
+        range.vertex_min[0] = Root_Node->node_range_x[0];
+        range.vertex_min[1] = Root_Node->node_range_y[0];
+        range.vertex_min[2] = Root_Node->node_range_z[0];
+        range.vertex_max[0] = Root_Node->node_range_x[1];
+        range.vertex_max[1] = Root_Node->node_range_y[1];
+        range.vertex_max[2] = Root_Node->node_range_z[1];
     }
     return range;
 }
 
+// Copies the current valid-node count, returning zero for an empty tree.
 template <typename PointType>
 int KD_TREE<PointType>::validnum()
 {
-    int s = 0;
-    if (Rebuild_Ptr == nullptr || *Rebuild_Ptr != Root_Node)
-    {
-        if (Root_Node != nullptr)
-            return (Root_Node->TreeSize - Root_Node->invalid_point_num);
-        else
-            return 0;
-    }
-    else
-    {
-        if (!pthread_mutex_trylock(&working_flag_mutex))
-        {
-            s = Root_Node->TreeSize - Root_Node->invalid_point_num;
-            pthread_mutex_unlock(&working_flag_mutex);
-            return s;
-        }
-        else
-        {
-            return -1;
-        }
-    }
+    const std::shared_lock<std::shared_mutex> tree_lock(tree_state_mutex);
+    return Root_Node == nullptr
+        ? 0
+        : Root_Node->TreeSize - Root_Node->invalid_point_num;
 }
 
+// Copies the root balance/deletion ratios from one stable published graph.
 template <typename PointType>
 void KD_TREE<PointType>::root_alpha(float &alpha_bal, float &alpha_del)
 {
-    if (Rebuild_Ptr == nullptr || *Rebuild_Ptr != Root_Node)
-    {
-        alpha_bal = Root_Node->alpha_bal;
-        alpha_del = Root_Node->alpha_del;
-        return;
-    }
-    else
-    {
-        if (!pthread_mutex_trylock(&working_flag_mutex))
-        {
-            alpha_bal = Root_Node->alpha_bal;
-            alpha_del = Root_Node->alpha_del;
-            pthread_mutex_unlock(&working_flag_mutex);
-            return;
-        }
-        else
-        {
-            alpha_bal = alpha_bal_tmp;
-            alpha_del = alpha_del_tmp;
-            return;
-        }
-    }
+    const std::shared_lock<std::shared_mutex> tree_lock(tree_state_mutex);
+    alpha_bal = Root_Node == nullptr ? 0.0f : Root_Node->alpha_bal;
+    alpha_del = Root_Node == nullptr ? 0.0f : Root_Node->alpha_del;
 }
 
+// Initializes synchronization state and starts the sole rebuild worker.
 template <typename PointType>
 void KD_TREE<PointType>::start_thread()
 {
     pthread_mutex_init(&termination_flag_mutex_lock, NULL);
-    pthread_mutex_init(&rebuild_ptr_mutex_lock, NULL);
     pthread_mutex_init(&rebuild_logger_mutex_lock, NULL);
     pthread_mutex_init(&points_deleted_rebuild_mutex_lock, NULL);
     pthread_mutex_init(&working_flag_mutex, NULL);
-    pthread_mutex_init(&search_flag_mutex, NULL);
-    pthread_create(&rebuild_thread, NULL, multi_thread_ptr, (void *)this);
+    const int create_result = pthread_create(
+        &rebuild_thread, NULL, multi_thread_ptr, (void *)this);
+    if (create_result != 0)
+    {
+        pthread_mutex_destroy(&termination_flag_mutex_lock);
+        pthread_mutex_destroy(&rebuild_logger_mutex_lock);
+        pthread_mutex_destroy(&points_deleted_rebuild_mutex_lock);
+        pthread_mutex_destroy(&working_flag_mutex);
+        throw std::runtime_error("ikd rebuild worker could not start");
+    }
+    rebuild_thread_started = true;
     printf("Multi thread started \n");
 }
 
+// Signals and joins the rebuild worker before destroying shared mutex state.
 template <typename PointType>
 void KD_TREE<PointType>::stop_thread()
 {
     pthread_mutex_lock(&termination_flag_mutex_lock);
     termination_flag = true;
     pthread_mutex_unlock(&termination_flag_mutex_lock);
-    if (rebuild_thread)
+    if (rebuild_thread_started)
+    {
         pthread_join(rebuild_thread, NULL);
+        rebuild_thread_started = false;
+    }
     pthread_mutex_destroy(&termination_flag_mutex_lock);
     pthread_mutex_destroy(&rebuild_logger_mutex_lock);
-    pthread_mutex_destroy(&rebuild_ptr_mutex_lock);
     pthread_mutex_destroy(&points_deleted_rebuild_mutex_lock);
     pthread_mutex_destroy(&working_flag_mutex);
-    pthread_mutex_destroy(&search_flag_mutex);
 }
 
+// Bridges pthread startup and converts any last-resort exception to fail-stop.
 template <typename PointType>
 void *KD_TREE<PointType>::multi_thread_ptr(void *arg)
 {
     KD_TREE *handle = (KD_TREE *)arg;
-    handle->multi_thread_rebuild();
+    try
+    {
+        handle->multi_thread_rebuild();
+    }
+    catch (...)
+    {
+        handle->node_capacity_fault.store(true, std::memory_order_release);
+    }
     return nullptr;
 }
 
+// Builds and publishes selected subtrees, cleaning failed candidates in-place.
 template <typename PointType>
 void KD_TREE<PointType>::multi_thread_rebuild()
 {
-    bool terminated = false;
-    KD_TREE_NODE *father_ptr, **new_node_ptr;
-    pthread_mutex_lock(&termination_flag_mutex_lock);
-    terminated = termination_flag;
-    pthread_mutex_unlock(&termination_flag_mutex_lock);
-    while (!terminated)
+    while (true)
     {
-        pthread_mutex_lock(&rebuild_ptr_mutex_lock);
-        pthread_mutex_lock(&working_flag_mutex);
-        if (Rebuild_Ptr != nullptr)
+        pthread_mutex_lock(&termination_flag_mutex_lock);
+        const bool terminated = termination_flag;
+        pthread_mutex_unlock(&termination_flag_mutex_lock);
+        if (terminated)
+            break;
+
+        std::unique_lock<std::mutex> selection_lock(
+            rebuild_selection_mutex);
+        if (!rebuild_pending)
         {
-            /* Traverse and copy */
-            if (!Rebuild_Logger.empty())
-            {
-                printf("\n\n\n\n\n\n\n\n\n\n\n ERROR!!! \n\n\n\n\n\n\n\n\n");
-            }
+            selection_lock.unlock();
+            usleep(100);
+            continue;
+        }
+        std::unique_lock<std::shared_mutex> tree_lock(
+            tree_state_mutex);
+        if (Rebuild_Ptr == nullptr)
+        {
+            rebuild_pending = false;
+            tree_lock.unlock();
+            selection_lock.unlock();
+            usleep(100);
+            continue;
+        }
+
+        KD_TREE_NODE *old_root_node = *Rebuild_Ptr;
+        KD_TREE_NODE *father_ptr = old_root_node->father_ptr;
+        KD_TREE_NODE *new_root_node = nullptr;
+        bool candidate_published = false;
+        try
+        {
+            Rebuild_PCL_Storage.clear();
+            Rebuild_PCL_Storage.reserve(
+                static_cast<std::size_t>(old_root_node->TreeSize));
+            pthread_mutex_lock(&working_flag_mutex);
             rebuild_flag = true;
-            if (*Rebuild_Ptr == Root_Node)
-            {
-                Treesize_tmp = Root_Node->TreeSize;
-                Validnum_tmp = Root_Node->TreeSize - Root_Node->invalid_point_num;
-                alpha_bal_tmp = Root_Node->alpha_bal;
-                alpha_del_tmp = Root_Node->alpha_del;
-            }
-            KD_TREE_NODE *old_root_node = (*Rebuild_Ptr);
-            father_ptr = (*Rebuild_Ptr)->father_ptr;
-            PointVector().swap(Rebuild_PCL_Storage);
-            // Lock Search
-            pthread_mutex_lock(&search_flag_mutex);
-            while (search_mutex_counter != 0)
-            {
-                pthread_mutex_unlock(&search_flag_mutex);
-                usleep(1);
-                pthread_mutex_lock(&search_flag_mutex);
-            }
-            search_mutex_counter = -1;
-            pthread_mutex_unlock(&search_flag_mutex);
-            // Lock deleted points cache
             pthread_mutex_lock(&points_deleted_rebuild_mutex_lock);
-            flatten(*Rebuild_Ptr, Rebuild_PCL_Storage, MULTI_THREAD_REC);
-            // Unlock deleted points cache
+            try
+            {
+                flatten(old_root_node, Rebuild_PCL_Storage, MULTI_THREAD_REC);
+            }
+            catch (...)
+            {
+                pthread_mutex_unlock(&points_deleted_rebuild_mutex_lock);
+                pthread_mutex_unlock(&working_flag_mutex);
+                throw;
+            }
             pthread_mutex_unlock(&points_deleted_rebuild_mutex_lock);
-            // Unlock Search
-            pthread_mutex_lock(&search_flag_mutex);
-            search_mutex_counter = 0;
-            pthread_mutex_unlock(&search_flag_mutex);
             pthread_mutex_unlock(&working_flag_mutex);
-            /* Rebuild and update missed operations*/
-            Operation_Logger_Type Operation;
-            KD_TREE_NODE *new_root_node = nullptr;
-            if (int(Rebuild_PCL_Storage.size()) > 0)
+            tree_lock.unlock();
+
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
             {
-                BuildTree(&new_root_node, 0, Rebuild_PCL_Storage.size() - 1, Rebuild_PCL_Storage);
-                // Rebuild has been done. Updates the blocked operations into the new tree
-                pthread_mutex_lock(&working_flag_mutex);
-                pthread_mutex_lock(&rebuild_logger_mutex_lock);
-                int tmp_counter = 0;
-                while (!Rebuild_Logger.empty())
+                const std::lock_guard<std::mutex> test_lock(rebuild_test_mutex);
+                rebuild_snapshot_ready_for_testing_flag = true;
+            }
+            while (true)
+            {
                 {
-                    Operation = Rebuild_Logger.front();
-                    max_queue_size = max(max_queue_size, Rebuild_Logger.size());
-                    Rebuild_Logger.pop();
-                    pthread_mutex_unlock(&rebuild_logger_mutex_lock);
-                    pthread_mutex_unlock(&working_flag_mutex);
-                    run_operation(&new_root_node, Operation);
-                    tmp_counter++;
-                    if (tmp_counter % 10 == 0)
-                        usleep(1);
-                    pthread_mutex_lock(&working_flag_mutex);
-                    pthread_mutex_lock(&rebuild_logger_mutex_lock);
+                    const std::lock_guard<std::mutex> test_lock(
+                        rebuild_test_mutex);
+                    if (!pause_rebuild_after_snapshot_for_testing)
+                        break;
                 }
-                pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+                pthread_mutex_lock(&termination_flag_mutex_lock);
+                const bool stop_requested = termination_flag;
+                pthread_mutex_unlock(&termination_flag_mutex_lock);
+                if (stop_requested)
+                {
+                    tree_lock.lock();
+                    pthread_mutex_lock(&rebuild_logger_mutex_lock);
+                    Rebuild_Logger.clear();
+                    pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+                    Rebuild_Ptr = nullptr;
+                    rebuild_pending = false;
+                    rebuild_flag = false;
+                    {
+                        const std::lock_guard<std::mutex> test_lock(
+                            rebuild_test_mutex);
+                        rebuild_snapshot_ready_for_testing_flag = false;
+                        pause_rebuild_after_snapshot_for_testing = false;
+                    }
+                    tree_lock.unlock();
+                    selection_lock.unlock();
+                    return;
+                }
+                usleep(10);
             }
-            /* Replace to original tree*/
-            // pthread_mutex_lock(&working_flag_mutex);
-            pthread_mutex_lock(&search_flag_mutex);
-            while (search_mutex_counter != 0)
+            bool inject_failure = false;
             {
-                pthread_mutex_unlock(&search_flag_mutex);
-                usleep(1);
-                pthread_mutex_lock(&search_flag_mutex);
+                const std::lock_guard<std::mutex> test_lock(rebuild_test_mutex);
+                rebuild_snapshot_ready_for_testing_flag = false;
+                inject_failure =
+                    fail_next_rebuild_after_snapshot_for_testing_flag;
+                fail_next_rebuild_after_snapshot_for_testing_flag = false;
             }
-            search_mutex_counter = -1;
-            pthread_mutex_unlock(&search_flag_mutex);
-            if (father_ptr->left_son_ptr == *Rebuild_Ptr)
+            if (inject_failure)
+                throw std::bad_alloc();
+#endif
+
+            if (!Rebuild_PCL_Storage.empty())
             {
-                father_ptr->left_son_ptr = new_root_node;
+                BuildTree(
+                    &new_root_node,
+                    0,
+                    static_cast<int>(Rebuild_PCL_Storage.size()) - 1,
+                    Rebuild_PCL_Storage,
+                    NodeOwnership::RebuildCandidate);
             }
-            else if (father_ptr->right_son_ptr == *Rebuild_Ptr)
+            replay_rebuild_operations(&new_root_node, true);
+
+            tree_lock.lock();
+            replay_rebuild_operations(&new_root_node, false);
+            const std::size_t old_node_count =
+                old_root_node == nullptr
+                    ? 0U
+                    : static_cast<std::size_t>(old_root_node->TreeSize);
+            const std::size_t new_node_count =
+                new_root_node == nullptr
+                    ? 0U
+                    : static_cast<std::size_t>(new_root_node->TreeSize);
+            publish_rebuild_node_counts(old_node_count, new_node_count);
+            *Rebuild_Ptr = new_root_node;
+            candidate_published = true;
+            if (new_root_node != nullptr)
+                new_root_node->father_ptr = father_ptr;
+            if (father_ptr == STATIC_ROOT_NODE)
             {
-                father_ptr->right_son_ptr = new_root_node;
+                STATIC_ROOT_NODE->left_son_ptr = new_root_node;
+                Root_Node = new_root_node;
             }
             else
             {
-                throw "Error: Father ptr incompatible with current node\n";
+                KD_TREE_NODE *update_root = father_ptr;
+                while (update_root != nullptr && update_root != STATIC_ROOT_NODE)
+                {
+                    Update(update_root);
+                    update_root = update_root->father_ptr;
+                }
             }
-            if (new_root_node != nullptr)
-                new_root_node->father_ptr = father_ptr;
-            (*Rebuild_Ptr) = new_root_node;
-            int valid_old = old_root_node->TreeSize - old_root_node->invalid_point_num;
-            int valid_new = new_root_node->TreeSize - new_root_node->invalid_point_num;
-            if (father_ptr == STATIC_ROOT_NODE)
-                Root_Node = STATIC_ROOT_NODE->left_son_ptr;
-            KD_TREE_NODE *update_root = *Rebuild_Ptr;
-            while (update_root != nullptr && update_root != Root_Node)
-            {
-                update_root = update_root->father_ptr;
-                if (update_root->working_flag)
-                    break;
-                if (update_root == update_root->father_ptr->left_son_ptr && update_root->father_ptr->need_push_down_to_left)
-                    break;
-                if (update_root == update_root->father_ptr->right_son_ptr && update_root->father_ptr->need_push_down_to_right)
-                    break;
-                Update(update_root);
-            }
-            pthread_mutex_lock(&search_flag_mutex);
-            search_mutex_counter = 0;
-            pthread_mutex_unlock(&search_flag_mutex);
             Rebuild_Ptr = nullptr;
-            pthread_mutex_unlock(&working_flag_mutex);
+            rebuild_pending = false;
             rebuild_flag = false;
-            /* Delete discarded tree nodes */
-            delete_tree_nodes(&old_root_node);
+            tree_lock.unlock();
+            delete_tree_nodes(&old_root_node, NodeOwnership::DetachedOld);
+            selection_lock.unlock();
         }
-        else
+        catch (...)
         {
-            pthread_mutex_unlock(&working_flag_mutex);
+            node_capacity_fault.store(true, std::memory_order_release);
+            if (!tree_lock.owns_lock())
+                tree_lock.lock();
+            Rebuild_Ptr = nullptr;
+            rebuild_pending = false;
+            rebuild_flag = false;
+            pthread_mutex_lock(&rebuild_logger_mutex_lock);
+            Rebuild_Logger.clear();
+            pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+            if (!candidate_published)
+                delete_tree_nodes(
+                    &new_root_node,
+                    NodeOwnership::RebuildCandidate);
+            else
+                delete_tree_nodes(
+                    &old_root_node,
+                    NodeOwnership::DetachedOld);
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+            {
+                const std::lock_guard<std::mutex> test_lock(rebuild_test_mutex);
+                rebuild_snapshot_ready_for_testing_flag = false;
+                pause_rebuild_after_snapshot_for_testing = false;
+                fail_next_rebuild_after_snapshot_for_testing_flag = false;
+            }
+#endif
+            tree_lock.unlock();
+            selection_lock.unlock();
         }
-        pthread_mutex_unlock(&rebuild_ptr_mutex_lock);
-        pthread_mutex_lock(&termination_flag_mutex_lock);
-        terminated = termination_flag;
-        pthread_mutex_unlock(&termination_flag_mutex_lock);
         usleep(100);
     }
     printf("Rebuild thread terminated normally\n");
 }
 
+// Applies one replay record to a detached candidate; empty roots are valid.
 template <typename PointType>
 void KD_TREE<PointType>::run_operation(KD_TREE_NODE **root, Operation_Logger_Type operation)
 {
     switch (operation.op)
     {
     case ADD_POINT:
-        Add_by_point(root, operation.point, false, (*root)->division_axis);
+        Add_by_point(
+            root,
+            operation.point,
+            false,
+            *root == nullptr ? 0 : (*root)->division_axis,
+            NodeOwnership::RebuildCandidate);
         break;
     case ADD_BOX:
         Add_by_range(root, operation.boxpoint, false);
@@ -388,6 +611,8 @@ void KD_TREE<PointType>::run_operation(KD_TREE_NODE **root, Operation_Logger_Typ
         Delete_by_range(root, operation.boxpoint, false, true);
         break;
     case PUSH_DOWN:
+        if (*root == nullptr)
+            break;
         (*root)->tree_downsample_deleted |= operation.tree_downsample_deleted;
         (*root)->point_downsample_deleted |= operation.tree_downsample_deleted;
         (*root)->tree_deleted = operation.tree_deleted || (*root)->tree_downsample_deleted;
@@ -406,19 +631,107 @@ void KD_TREE<PointType>::run_operation(KD_TREE_NODE **root, Operation_Logger_Typ
     }
 }
 
+// Drains the rebuild FIFO in order, yielding only during detached construction.
+template <typename PointType>
+void KD_TREE<PointType>::replay_rebuild_operations(
+    KD_TREE_NODE **root,
+    const bool yield_to_foreground)
+{
+    std::size_t replayed = 0;
+    if (!yield_to_foreground)
+    {
+        pthread_mutex_lock(&working_flag_mutex);
+        pthread_mutex_lock(&rebuild_logger_mutex_lock);
+        try
+        {
+            while (!Rebuild_Logger.empty())
+            {
+                const Operation_Logger_Type operation = Rebuild_Logger.front();
+                Rebuild_Logger.pop();
+                run_operation(root, operation);
+            }
+        }
+        catch (...)
+        {
+            pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+            pthread_mutex_unlock(&working_flag_mutex);
+            throw;
+        }
+        pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+        pthread_mutex_unlock(&working_flag_mutex);
+        return;
+    }
+
+    while (true)
+    {
+        pthread_mutex_lock(&working_flag_mutex);
+        pthread_mutex_lock(&rebuild_logger_mutex_lock);
+        if (Rebuild_Logger.empty())
+        {
+            pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+            pthread_mutex_unlock(&working_flag_mutex);
+            return;
+        }
+        const Operation_Logger_Type operation = Rebuild_Logger.front();
+        Rebuild_Logger.pop();
+        pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+        pthread_mutex_unlock(&working_flag_mutex);
+        run_operation(root, operation);
+        ++replayed;
+        if (replayed % 10U == 0U)
+            usleep(1);
+    }
+}
+
+// Records one replay operation without throwing from the foreground thread.
+template <typename PointType>
+void KD_TREE<PointType>::record_rebuild_operation_locked(
+    const Operation_Logger_Type &operation)
+{
+    if (!Rebuild_Logger.try_push(operation))
+        rebuild_log_capacity_fault.store(true, std::memory_order_release);
+}
+
+// Replaces the complete map only after any selected rebuild has retired.
 template <typename PointType>
 void KD_TREE<PointType>::Build(PointVector point_cloud)
 {
+    if (point_cloud.size() > maximum_published_nodes)
+        throw std::length_error("ikd build exceeds published node capacity");
+    const std::lock_guard<std::mutex> selection_lock(
+        rebuild_selection_mutex);
+    const std::unique_lock<std::shared_mutex> tree_lock(
+        tree_state_mutex);
+    Rebuild_Ptr = nullptr;
+    rebuild_pending = false;
+    rebuild_flag = false;
+    pthread_mutex_lock(&rebuild_logger_mutex_lock);
+    Rebuild_Logger.clear();
+    pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+    rebuild_log_capacity_fault.store(false, std::memory_order_release);
+    pthread_mutex_lock(&points_deleted_rebuild_mutex_lock);
+    PointVector().swap(Points_deleted);
+    PointVector().swap(Multithread_Points_deleted);
+    deleted_point_cache_count.store(0U, std::memory_order_release);
+    pthread_mutex_unlock(&points_deleted_rebuild_mutex_lock);
+    PointVector().swap(PCL_Storage);
+    PointVector().swap(Rebuild_PCL_Storage);
+    Downsample_Storage.clear();
     if (Root_Node != nullptr)
     {
-        delete_tree_nodes(&Root_Node);
+        delete_tree_nodes(&Root_Node, NodeOwnership::Published);
     }
     release_static_root_node();
     if (point_cloud.size() == 0)
         return;
     STATIC_ROOT_NODE = new KD_TREE_NODE;
     InitTreeNode(STATIC_ROOT_NODE);
-    BuildTree(&STATIC_ROOT_NODE->left_son_ptr, 0, point_cloud.size() - 1, point_cloud);
+    BuildTree(
+        &STATIC_ROOT_NODE->left_son_ptr,
+        0,
+        point_cloud.size() - 1,
+        point_cloud,
+        NodeOwnership::Published);
     Update(STATIC_ROOT_NODE);
     STATIC_ROOT_NODE->TreeSize = 0;
     Root_Node = STATIC_ROOT_NODE->left_son_ptr;
@@ -437,66 +750,79 @@ void KD_TREE<PointType>::release_static_root_node()
     STATIC_ROOT_NODE = nullptr;
 }
 
+// Executes one fixed five-neighbor query with stack-owned candidate storage.
 template <typename PointType>
-void KD_TREE<PointType>::Nearest_Search(PointType point, int k_nearest, PointVector &Nearest_Points, vector<float> &Point_Distance, float max_dist)
+void KD_TREE<PointType>::Nearest_Search(
+    PointType point,
+    NearestNeighborResult &result,
+    float max_dist)
 {
-    MANUAL_HEAP q(2 * k_nearest);
-    q.clear();
-    vector<float>().swap(Point_Distance);
-    if (Rebuild_Ptr == nullptr || *Rebuild_Ptr != Root_Node)
-    {
-        Search(Root_Node, k_nearest, point, q, max_dist);
-    }
-    else
-    {
-        pthread_mutex_lock(&search_flag_mutex);
-        while (search_mutex_counter == -1)
-        {
-            pthread_mutex_unlock(&search_flag_mutex);
-            usleep(1);
-            pthread_mutex_lock(&search_flag_mutex);
-        }
-        search_mutex_counter += 1;
-        pthread_mutex_unlock(&search_flag_mutex);
-        Search(Root_Node, k_nearest, point, q, max_dist);
-        pthread_mutex_lock(&search_flag_mutex);
-        search_mutex_counter -= 1;
-        pthread_mutex_unlock(&search_flag_mutex);
-    }
+    const std::shared_lock<std::shared_mutex> tree_lock(tree_state_mutex);
+    constexpr int k_nearest =
+        static_cast<int>(kNearestNeighborCapacity);
+    MANUAL_HEAP<2 * kNearestNeighborCapacity> q;
+    Search(
+        Root_Node,
+        k_nearest,
+        point,
+        q,
+        max_dist,
+        false,
+        false,
+        false);
     int k_found = min(k_nearest, int(q.size()));
-    PointVector().swap(Nearest_Points);
-    vector<float>().swap(Point_Distance);
+    result.size = static_cast<std::size_t>(k_found);
     for (int i = 0; i < k_found; i++)
     {
-        Nearest_Points.insert(Nearest_Points.begin(), q.top().point);
-        Point_Distance.insert(Point_Distance.begin(), q.top().dist);
+        const std::size_t output_index =
+            static_cast<std::size_t>(k_found - i - 1);
+        result.points[output_index] = q.top().point;
+        result.squared_distances[output_index] = q.top().dist;
         q.pop();
     }
     return;
 }
 
+// Copies all points inside one box while published-tree mutation is excluded.
 template <typename PointType>
 void KD_TREE<PointType>::Box_Search(const BoxPointType &Box_of_Point, PointVector &Storage)
 {
+    const std::unique_lock<std::shared_mutex> tree_lock(tree_state_mutex);
     Storage.clear();
     Search_by_range(Root_Node, Box_of_Point, Storage);
 }
 
+// Copies all points inside one radius while published-tree mutation is excluded.
 template <typename PointType>
 void KD_TREE<PointType>::Radius_Search(PointType point, const float radius, PointVector &Storage)
 {
+    const std::unique_lock<std::shared_mutex> tree_lock(tree_state_mutex);
     Storage.clear();
     Search_by_radius(Root_Node, point, radius, Storage);
 }
 
+// Serially inserts one batch and logs mutations crossing an active rebuild.
 template <typename PointType>
 int KD_TREE<PointType>::Add_Points(PointVector &PointToAdd, bool downsample_on)
 {
-    int NewPointSize = PointToAdd.size();
-    int tree_size = size();
+    const std::unique_lock<std::shared_mutex> tree_lock(tree_state_mutex);
+    const std::size_t operations_per_point = downsample_on ? 3U : 2U;
+    if (PointToAdd.size() >
+            kRebuildLogOperationCapacity / operations_per_point ||
+        !can_reserve_rebuild_log_operations(
+            PointToAdd.size() * operations_per_point))
+        throw std::length_error(
+            "ikd insertion exceeds rebuild log transaction capacity");
+    if (!can_reserve_published_nodes(PointToAdd.size()))
+        throw std::length_error("ikd insertion exceeds published node capacity");
     BoxPointType Box_of_Point;
     PointType downsample_result, mid_point;
     bool downsample_switch = downsample_on && DOWNSAMPLE_SWITCH;
+    if (downsample_switch && Root_Node != nullptr &&
+        Downsample_Storage.capacity() <
+            static_cast<std::size_t>(Root_Node->TreeSize))
+        Downsample_Storage.reserve(
+            static_cast<std::size_t>(Root_Node->TreeSize));
     float min_dist, tmp_dist;
     int tmp_counter = 0;
     for (int i = 0; i < PointToAdd.size(); i++)
@@ -512,7 +838,7 @@ int KD_TREE<PointType>::Add_Points(PointVector &PointToAdd, bool downsample_on)
             mid_point.x = Box_of_Point.vertex_min[0] + (Box_of_Point.vertex_max[0] - Box_of_Point.vertex_min[0]) / 2.0;
             mid_point.y = Box_of_Point.vertex_min[1] + (Box_of_Point.vertex_max[1] - Box_of_Point.vertex_min[1]) / 2.0;
             mid_point.z = Box_of_Point.vertex_min[2] + (Box_of_Point.vertex_max[2] - Box_of_Point.vertex_min[2]) / 2.0;
-            PointVector().swap(Downsample_Storage);
+            Downsample_Storage.clear();
             Search_by_range(Root_Node, Box_of_Point, Downsample_Storage);
             min_dist = calc_dist(PointToAdd[i], mid_point);
             downsample_result = PointToAdd[i];
@@ -531,7 +857,7 @@ int KD_TREE<PointType>::Add_Points(PointVector &PointToAdd, bool downsample_on)
                 {
                     if (Downsample_Storage.size() > 0)
                         Delete_by_range(&Root_Node, Box_of_Point, true, true);
-                    Add_by_point(&Root_Node, downsample_result, true, Root_Node->division_axis);
+                    Add_by_point(&Root_Node, downsample_result, true, Root_Node->division_axis, NodeOwnership::Published);
                     tmp_counter++;
                 }
             }
@@ -544,20 +870,19 @@ int KD_TREE<PointType>::Add_Points(PointVector &PointToAdd, bool downsample_on)
                     operation_delete.op = DOWNSAMPLE_DELETE;
                     operation.point = downsample_result;
                     operation.op = ADD_POINT;
-                    pthread_mutex_lock(&working_flag_mutex);
+                    const PthreadMutexGuard working_lock(working_flag_mutex);
                     if (Downsample_Storage.size() > 0)
                         Delete_by_range(&Root_Node, Box_of_Point, false, true);
-                    Add_by_point(&Root_Node, downsample_result, false, Root_Node->division_axis);
+                    Add_by_point(&Root_Node, downsample_result, false, Root_Node->division_axis, NodeOwnership::Published);
                     tmp_counter++;
                     if (rebuild_flag)
                     {
-                        pthread_mutex_lock(&rebuild_logger_mutex_lock);
+                        const PthreadMutexGuard logger_lock(
+                            rebuild_logger_mutex_lock);
                         if (Downsample_Storage.size() > 0)
-                            Rebuild_Logger.push(operation_delete);
-                        Rebuild_Logger.push(operation);
-                        pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+                            record_rebuild_operation_locked(operation_delete);
+                        record_rebuild_operation_locked(operation);
                     }
-                    pthread_mutex_unlock(&working_flag_mutex);
                 };
             }
         }
@@ -565,31 +890,36 @@ int KD_TREE<PointType>::Add_Points(PointVector &PointToAdd, bool downsample_on)
         {
             if (Rebuild_Ptr == nullptr || *Rebuild_Ptr != Root_Node)
             {
-                Add_by_point(&Root_Node, PointToAdd[i], true, Root_Node->division_axis);
+                Add_by_point(&Root_Node, PointToAdd[i], true, Root_Node->division_axis, NodeOwnership::Published);
             }
             else
             {
                 Operation_Logger_Type operation;
                 operation.point = PointToAdd[i];
                 operation.op = ADD_POINT;
-                pthread_mutex_lock(&working_flag_mutex);
-                Add_by_point(&Root_Node, PointToAdd[i], false, Root_Node->division_axis);
+                const PthreadMutexGuard working_lock(working_flag_mutex);
+                Add_by_point(&Root_Node, PointToAdd[i], false, Root_Node->division_axis, NodeOwnership::Published);
                 if (rebuild_flag)
                 {
-                    pthread_mutex_lock(&rebuild_logger_mutex_lock);
-                    Rebuild_Logger.push(operation);
-                    pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+                    const PthreadMutexGuard logger_lock(
+                        rebuild_logger_mutex_lock);
+                    record_rebuild_operation_locked(operation);
                 }
-                pthread_mutex_unlock(&working_flag_mutex);
             }
         }
     }
     return tmp_counter;
 }
 
+// Serially restores boxes and logs any active-rebuild intersection.
 template <typename PointType>
 void KD_TREE<PointType>::Add_Point_Boxes(vector<BoxPointType> &BoxPoints)
 {
+    const std::unique_lock<std::shared_mutex> tree_lock(tree_state_mutex);
+    if (BoxPoints.size() > kRebuildLogOperationCapacity / 2U ||
+        !can_reserve_rebuild_log_operations(BoxPoints.size() * 2U))
+        throw std::length_error(
+            "ikd box restore exceeds rebuild log transaction capacity");
     for (int i = 0; i < BoxPoints.size(); i++)
     {
         if (Rebuild_Ptr == nullptr || *Rebuild_Ptr != Root_Node)
@@ -601,23 +931,28 @@ void KD_TREE<PointType>::Add_Point_Boxes(vector<BoxPointType> &BoxPoints)
             Operation_Logger_Type operation;
             operation.boxpoint = BoxPoints[i];
             operation.op = ADD_BOX;
-            pthread_mutex_lock(&working_flag_mutex);
+            const PthreadMutexGuard working_lock(working_flag_mutex);
             Add_by_range(&Root_Node, BoxPoints[i], false);
             if (rebuild_flag)
             {
-                pthread_mutex_lock(&rebuild_logger_mutex_lock);
-                Rebuild_Logger.push(operation);
-                pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+                const PthreadMutexGuard logger_lock(
+                    rebuild_logger_mutex_lock);
+                record_rebuild_operation_locked(operation);
             }
-            pthread_mutex_unlock(&working_flag_mutex);
         }
     }
     return;
 }
 
+// Serially deletes exact points and logs any active-rebuild intersection.
 template <typename PointType>
 void KD_TREE<PointType>::Delete_Points(PointVector &PointToDel)
 {
+    const std::unique_lock<std::shared_mutex> tree_lock(tree_state_mutex);
+    if (PointToDel.size() > kRebuildLogOperationCapacity / 2U ||
+        !can_reserve_rebuild_log_operations(PointToDel.size() * 2U))
+        throw std::length_error(
+            "ikd point deletion exceeds rebuild log transaction capacity");
     for (int i = 0; i < PointToDel.size(); i++)
     {
         if (Rebuild_Ptr == nullptr || *Rebuild_Ptr != Root_Node)
@@ -629,23 +964,28 @@ void KD_TREE<PointType>::Delete_Points(PointVector &PointToDel)
             Operation_Logger_Type operation;
             operation.point = PointToDel[i];
             operation.op = DELETE_POINT;
-            pthread_mutex_lock(&working_flag_mutex);
+            const PthreadMutexGuard working_lock(working_flag_mutex);
             Delete_by_point(&Root_Node, PointToDel[i], false);
             if (rebuild_flag)
             {
-                pthread_mutex_lock(&rebuild_logger_mutex_lock);
-                Rebuild_Logger.push(operation);
-                pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+                const PthreadMutexGuard logger_lock(
+                    rebuild_logger_mutex_lock);
+                record_rebuild_operation_locked(operation);
             }
-            pthread_mutex_unlock(&working_flag_mutex);
         }
     }
     return;
 }
 
+// Serially deletes boxes and returns the affected valid-point count.
 template <typename PointType>
 int KD_TREE<PointType>::Delete_Point_Boxes(vector<BoxPointType> &BoxPoints)
 {
+    const std::unique_lock<std::shared_mutex> tree_lock(tree_state_mutex);
+    if (BoxPoints.size() > kRebuildLogOperationCapacity / 2U ||
+        !can_reserve_rebuild_log_operations(BoxPoints.size() * 2U))
+        throw std::length_error(
+            "ikd box deletion exceeds rebuild log transaction capacity");
     int tmp_counter = 0;
     for (int i = 0; i < BoxPoints.size(); i++)
     {
@@ -658,132 +998,378 @@ int KD_TREE<PointType>::Delete_Point_Boxes(vector<BoxPointType> &BoxPoints)
             Operation_Logger_Type operation;
             operation.boxpoint = BoxPoints[i];
             operation.op = DELETE_BOX;
-            pthread_mutex_lock(&working_flag_mutex);
+            const PthreadMutexGuard working_lock(working_flag_mutex);
             tmp_counter += Delete_by_range(&Root_Node, BoxPoints[i], false, false);
             if (rebuild_flag)
             {
-                pthread_mutex_lock(&rebuild_logger_mutex_lock);
-                Rebuild_Logger.push(operation);
-                pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+                const PthreadMutexGuard logger_lock(
+                    rebuild_logger_mutex_lock);
+                record_rebuild_operation_locked(operation);
             }
-            pthread_mutex_unlock(&working_flag_mutex);
         }
     }
     return tmp_counter;
 }
 
+// Copies a stable logical map; deferred deletion propagation happens exclusively.
 template <typename PointType>
-void KD_TREE<PointType>::acquire_removed_points(PointVector &removed_points)
+void KD_TREE<PointType>::copy_valid_points(PointVector &points)
 {
-    pthread_mutex_lock(&points_deleted_rebuild_mutex_lock);
-    for (int i = 0; i < Points_deleted.size(); i++)
-    {
-        removed_points.push_back(Points_deleted[i]);
-    }
-    for (int i = 0; i < Multithread_Points_deleted.size(); i++)
-    {
-        removed_points.push_back(Multithread_Points_deleted[i]);
-    }
-    Points_deleted.clear();
-    Multithread_Points_deleted.clear();
-    pthread_mutex_unlock(&points_deleted_rebuild_mutex_lock);
-    return;
+    const std::unique_lock<std::shared_mutex> tree_lock(tree_state_mutex);
+    points.clear();
+    flatten(Root_Node, points, NOT_RECORD);
 }
 
+// Releases both deleted-value stores under their shared ownership lock.
 template <typename PointType>
-void KD_TREE<PointType>::BuildTree(KD_TREE_NODE **root, int l, int r, PointVector &Storage)
+std::size_t KD_TREE<PointType>::release_removed_points()
+{
+    pthread_mutex_lock(&points_deleted_rebuild_mutex_lock);
+    const std::size_t released =
+        Points_deleted.size() + Multithread_Points_deleted.size();
+    Points_deleted.clear();
+    Multithread_Points_deleted.clear();
+    {
+        const std::lock_guard<std::mutex> statistics_lock(
+            node_statistics_mutex);
+        deleted_point_cache_count.store(0U, std::memory_order_release);
+    }
+    pthread_mutex_unlock(&points_deleted_rebuild_mutex_lock);
+    return released;
+}
+
+// Checks one serialized transaction while the background may only consume.
+template <typename PointType>
+bool KD_TREE<PointType>::can_reserve_rebuild_log_operations(
+    const std::size_t operation_count)
+{
+    if (rebuild_log_capacity_fault.load(std::memory_order_acquire))
+        return false;
+    pthread_mutex_lock(&rebuild_logger_mutex_lock);
+    const bool accepted = Rebuild_Logger.can_accept(operation_count);
+    pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+    return accepted;
+}
+
+// Checks the whole worst-case foreground addition without changing counters.
+template <typename PointType>
+bool KD_TREE<PointType>::can_reserve_published_nodes(
+    const std::size_t node_count) const
+{
+    if (node_capacity_fault.load(std::memory_order_acquire))
+        return false;
+    const std::size_t published =
+        published_node_count.load(std::memory_order_acquire);
+    return published <= maximum_published_nodes &&
+           node_count <= maximum_published_nodes - published;
+}
+
+// Reads only the closed capacity latches for per-query fail-stop checks.
+template <typename PointType>
+bool KD_TREE<PointType>::capacity_faulted() const noexcept
+{
+    return rebuild_log_capacity_fault.load(std::memory_order_acquire) ||
+           node_capacity_fault.load(std::memory_order_acquire);
+}
+
+// Copies independent atomic ownership counters and their hard live limit.
+template <typename PointType>
+typename KD_TREE<PointType>::NodeStatistics
+KD_TREE<PointType>::node_statistics() const
+{
+    const std::shared_lock<std::shared_mutex> tree_lock(tree_state_mutex);
+    const std::lock_guard<std::mutex> statistics_lock(
+        node_statistics_mutex);
+    NodeStatistics result;
+    result.published_tree_size =
+        Root_Node == nullptr
+            ? 0U
+            : static_cast<std::size_t>(Root_Node->TreeSize);
+    result.valid_published_points =
+        Root_Node == nullptr
+            ? 0U
+            : static_cast<std::size_t>(
+                  Root_Node->TreeSize - Root_Node->invalid_point_num);
+    result.published =
+        published_node_count.load(std::memory_order_acquire);
+    result.rebuild_candidate =
+        rebuild_candidate_node_count.load(std::memory_order_acquire);
+    result.detached_old_pending_delete =
+        detached_old_node_count.load(std::memory_order_acquire);
+    result.live = live_node_count.load(std::memory_order_acquire);
+    result.live_high_water =
+        live_node_high_water.load(std::memory_order_acquire);
+    result.live_limit = maximum_live_nodes;
+    result.deleted_point_cache =
+        deleted_point_cache_count.load(std::memory_order_acquire);
+    result.deleted_point_cache_high_water =
+        deleted_point_cache_high_water.load(std::memory_order_acquire);
+    result.deleted_point_cache_limit = maximum_published_nodes;
+    result.synchronous_rebuild_storage_points = PCL_Storage.size();
+    result.synchronous_rebuild_storage_capacity = PCL_Storage.capacity();
+    result.asynchronous_rebuild_storage_points =
+        Rebuild_PCL_Storage.size();
+    result.asynchronous_rebuild_storage_capacity =
+        Rebuild_PCL_Storage.capacity();
+    result.downsample_search_points = Downsample_Storage.size();
+    result.downsample_search_capacity = Downsample_Storage.capacity();
+    result.capacity_faulted =
+        node_capacity_fault.load(std::memory_order_acquire);
+    return result;
+}
+
+// Copies logger state under its mutex and the fault latch with acquire order.
+template <typename PointType>
+typename KD_TREE<PointType>::RebuildLogStatistics
+KD_TREE<PointType>::rebuild_log_statistics()
+{
+    pthread_mutex_lock(&rebuild_logger_mutex_lock);
+    RebuildLogStatistics result;
+    result.operations = Rebuild_Logger.size();
+    result.high_watermark = Rebuild_Logger.high_watermark();
+    result.limit = Rebuild_Logger.capacity();
+    pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+    result.capacity_faulted =
+        rebuild_log_capacity_fault.load(std::memory_order_acquire);
+    return result;
+}
+
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+// Fills a prechecked exact prefix while no production rebuild is active.
+template <typename PointType>
+bool KD_TREE<PointType>::fill_rebuild_log_for_testing(
+    const std::size_t operation_count)
+{
+    pthread_mutex_lock(&rebuild_logger_mutex_lock);
+    if (!Rebuild_Logger.can_accept(operation_count))
+    {
+        pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+        return false;
+    }
+    const Operation_Logger_Type operation{};
+    for (std::size_t index = 0; index < operation_count; ++index)
+        Rebuild_Logger.try_push(operation);
+    pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+    return true;
+}
+
+// Arms a deterministic pause before any detached candidate allocation begins.
+template <typename PointType>
+void KD_TREE<PointType>::pause_next_rebuild_after_snapshot_for_testing()
+{
+    const std::lock_guard<std::mutex> test_lock(rebuild_test_mutex);
+    rebuild_snapshot_ready_for_testing_flag = false;
+    pause_rebuild_after_snapshot_for_testing = true;
+}
+
+// Selects the published root using the same ownership order as production.
+template <typename PointType>
+bool KD_TREE<PointType>::request_root_rebuild_for_testing()
+{
+    const std::lock_guard<std::mutex> selection_lock(
+        rebuild_selection_mutex);
+    const std::unique_lock<std::shared_mutex> tree_lock(
+        tree_state_mutex);
+    if (Root_Node == nullptr || Rebuild_Ptr != nullptr)
+        return false;
+    Rebuild_Ptr = &Root_Node;
+    rebuild_pending = true;
+    return true;
+}
+
+// Reads the snapshot-ready test handshake without touching production state.
+template <typename PointType>
+bool KD_TREE<PointType>::rebuild_snapshot_ready_for_testing() const
+{
+    const std::lock_guard<std::mutex> test_lock(rebuild_test_mutex);
+    return rebuild_snapshot_ready_for_testing_flag;
+}
+
+// Releases only the test pause; the production worker owns all later state.
+template <typename PointType>
+void KD_TREE<PointType>::resume_rebuild_after_snapshot_for_testing()
+{
+    const std::lock_guard<std::mutex> test_lock(rebuild_test_mutex);
+    pause_rebuild_after_snapshot_for_testing = false;
+}
+
+// Requests one deterministic allocation-style failure in the rebuild worker.
+template <typename PointType>
+void KD_TREE<PointType>::fail_next_rebuild_after_snapshot_for_testing()
+{
+    const std::lock_guard<std::mutex> test_lock(rebuild_test_mutex);
+    fail_next_rebuild_after_snapshot_for_testing_flag = true;
+}
+
+// Requests one foreground capacity exception from physical-node creation.
+template <typename PointType>
+void KD_TREE<PointType>::fail_next_published_node_allocation_for_testing()
+{
+    fail_next_published_node_allocation_for_testing_flag.store(
+        true,
+        std::memory_order_release);
+}
+
+// Produces one real bounded-log overflow while the worker is test-paused.
+template <typename PointType>
+void KD_TREE<PointType>::fault_rebuild_log_for_testing()
+{
+    pthread_mutex_lock(&rebuild_logger_mutex_lock);
+    const Operation_Logger_Type operation{};
+    while (Rebuild_Logger.try_push(operation))
+    {
+    }
+    record_rebuild_operation_locked(operation);
+    pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+}
+
+// Copies whether a root is selected while holding the published-tree lock.
+template <typename PointType>
+bool KD_TREE<PointType>::rebuild_active_for_testing() const
+{
+    const std::shared_lock<std::shared_mutex> tree_lock(tree_state_mutex);
+    return Rebuild_Ptr != nullptr ||
+           rebuild_candidate_node_count.load(std::memory_order_acquire) != 0U ||
+           detached_old_node_count.load(std::memory_order_acquire) != 0U;
+}
+#endif
+
+// Builds Storage[l..r] under exclusive graph ownership; cleans and rethrows.
+template <typename PointType>
+void KD_TREE<PointType>::BuildTree(KD_TREE_NODE **root, int l, int r, PointVector &Storage, NodeOwnership ownership)
 {
     if (l > r)
         return;
-    *root = new KD_TREE_NODE;
-    InitTreeNode(*root);
-    int mid = (l + r) >> 1;
-    int div_axis = 0;
-    int i;
-    // Find the best division Axis
-    float min_value[3] = {INFINITY, INFINITY, INFINITY};
-    float max_value[3] = {-INFINITY, -INFINITY, -INFINITY};
-    float dim_range[3] = {0, 0, 0};
-    for (i = l; i <= r; i++)
+    *root = create_tree_node(ownership);
+    try
     {
-        min_value[0] = min(min_value[0], Storage[i].x);
-        min_value[1] = min(min_value[1], Storage[i].y);
-        min_value[2] = min(min_value[2], Storage[i].z);
-        max_value[0] = max(max_value[0], Storage[i].x);
-        max_value[1] = max(max_value[1], Storage[i].y);
-        max_value[2] = max(max_value[2], Storage[i].z);
-    }
-    // Select the longest dimension as division axis
-    for (i = 0; i < 3; i++)
-        dim_range[i] = max_value[i] - min_value[i];
-    for (i = 1; i < 3; i++)
-        if (dim_range[i] > dim_range[div_axis])
-            div_axis = i;
-    // Divide by the division axis and recursively build.
+        InitTreeNode(*root);
+        int mid = (l + r) >> 1;
+        int div_axis = 0;
+        int i;
+        // Find the best division Axis
+        float min_value[3] = {INFINITY, INFINITY, INFINITY};
+        float max_value[3] = {-INFINITY, -INFINITY, -INFINITY};
+        float dim_range[3] = {0, 0, 0};
+        for (i = l; i <= r; i++)
+        {
+            min_value[0] = min(min_value[0], Storage[i].x);
+            min_value[1] = min(min_value[1], Storage[i].y);
+            min_value[2] = min(min_value[2], Storage[i].z);
+            max_value[0] = max(max_value[0], Storage[i].x);
+            max_value[1] = max(max_value[1], Storage[i].y);
+            max_value[2] = max(max_value[2], Storage[i].z);
+        }
+        // Select the longest dimension as division axis
+        for (i = 0; i < 3; i++)
+            dim_range[i] = max_value[i] - min_value[i];
+        for (i = 1; i < 3; i++)
+            if (dim_range[i] > dim_range[div_axis])
+                div_axis = i;
+        // Divide by the division axis and recursively build.
 
-    (*root)->division_axis = div_axis;
-    switch (div_axis)
-    {
-    case 0:
-        nth_element(begin(Storage) + l, begin(Storage) + mid, begin(Storage) + r + 1, point_cmp_x);
-        break;
-    case 1:
-        nth_element(begin(Storage) + l, begin(Storage) + mid, begin(Storage) + r + 1, point_cmp_y);
-        break;
-    case 2:
-        nth_element(begin(Storage) + l, begin(Storage) + mid, begin(Storage) + r + 1, point_cmp_z);
-        break;
-    default:
-        nth_element(begin(Storage) + l, begin(Storage) + mid, begin(Storage) + r + 1, point_cmp_x);
-        break;
+        (*root)->division_axis = div_axis;
+        switch (div_axis)
+        {
+        case 0:
+            nth_element(begin(Storage) + l, begin(Storage) + mid, begin(Storage) + r + 1, point_cmp_x);
+            break;
+        case 1:
+            nth_element(begin(Storage) + l, begin(Storage) + mid, begin(Storage) + r + 1, point_cmp_y);
+            break;
+        case 2:
+            nth_element(begin(Storage) + l, begin(Storage) + mid, begin(Storage) + r + 1, point_cmp_z);
+            break;
+        default:
+            nth_element(begin(Storage) + l, begin(Storage) + mid, begin(Storage) + r + 1, point_cmp_x);
+            break;
+        }
+        (*root)->point = Storage[mid];
+        BuildTree(&(*root)->left_son_ptr, l, mid - 1, Storage, ownership);
+        BuildTree(&(*root)->right_son_ptr, mid + 1, r, Storage, ownership);
+        Update((*root));
     }
-    (*root)->point = Storage[mid];
-    KD_TREE_NODE *left_son = nullptr, *right_son = nullptr;
-    BuildTree(&left_son, l, mid - 1, Storage);
-    BuildTree(&right_son, mid + 1, r, Storage);
-    (*root)->left_son_ptr = left_son;
-    (*root)->right_son_ptr = right_son;
-    Update((*root));
+    catch (...)
+    {
+        delete_tree_nodes(root, ownership);
+        throw;
+    }
     return;
 }
 
+// Selects the largest eligible subtree without waiting behind an active rebuild.
 template <typename PointType>
 void KD_TREE<PointType>::Rebuild(KD_TREE_NODE **root)
 {
     KD_TREE_NODE *father_ptr;
     if ((*root)->TreeSize >= Multi_Thread_Rebuild_Point_Num)
     {
-        if (!pthread_mutex_trylock(&rebuild_ptr_mutex_lock))
+        std::unique_lock<std::mutex> selection_lock(
+            rebuild_selection_mutex,
+            std::try_to_lock);
+        if (selection_lock.owns_lock())
         {
             if (Rebuild_Ptr == nullptr || ((*root)->TreeSize > (*Rebuild_Ptr)->TreeSize))
             {
                 Rebuild_Ptr = root;
+                rebuild_pending = true;
             }
-            pthread_mutex_unlock(&rebuild_ptr_mutex_lock);
         }
     }
     else
     {
         father_ptr = (*root)->father_ptr;
-        int size_rec = (*root)->TreeSize;
+        const bool replaces_root = *root == Root_Node;
         PCL_Storage.clear();
+        PCL_Storage.reserve(
+            static_cast<std::size_t>((*root)->TreeSize));
         flatten(*root, PCL_Storage, DELETE_POINTS_REC);
-        delete_tree_nodes(root);
-        BuildTree(root, 0, PCL_Storage.size() - 1, PCL_Storage);
+        delete_tree_nodes(root, NodeOwnership::Published);
+        if (!PCL_Storage.empty())
+        {
+            BuildTree(
+                root,
+                0,
+                static_cast<int>(PCL_Storage.size()) - 1,
+                PCL_Storage,
+                NodeOwnership::Published);
+        }
         if (*root != nullptr)
             (*root)->father_ptr = father_ptr;
-        if (*root == Root_Node)
+        if (replaces_root)
+        {
+            Root_Node = *root;
             STATIC_ROOT_NODE->left_son_ptr = *root;
+        }
     }
     return;
 }
 
+// Cancels an undersized selection unless the worker already owns its token.
+template <typename PointType>
+void KD_TREE<PointType>::cancel_rebuild_if_small_locked(KD_TREE_NODE **root)
+{
+    if (*root == nullptr ||
+        (*root)->TreeSize >= Multi_Thread_Rebuild_Point_Num)
+        return;
+    std::unique_lock<std::mutex> selection_lock(
+        rebuild_selection_mutex,
+        std::try_to_lock);
+    if (selection_lock.owns_lock() &&
+        Rebuild_Ptr != nullptr &&
+        *Rebuild_Ptr == *root)
+    {
+        Rebuild_Ptr = nullptr;
+        rebuild_pending = false;
+    }
+}
+
+// Deletes one box inside the caller's exclusive published/candidate graph.
 template <typename PointType>
 int KD_TREE<PointType>::Delete_by_range(KD_TREE_NODE **root, BoxPointType boxpoint, bool allow_rebuild, bool is_downsample)
 {
     if ((*root) == nullptr || (*root)->tree_deleted)
         return 0;
-    (*root)->working_flag = true;
     Push_Down(*root);
     int tmp_counter = 0;
     if (boxpoint.vertex_max[0] <= (*root)->node_range_x[0] || boxpoint.vertex_min[0] > (*root)->node_range_x[1])
@@ -828,15 +1414,13 @@ int KD_TREE<PointType>::Delete_by_range(KD_TREE_NODE **root, BoxPointType boxpoi
     }
     else
     {
-        pthread_mutex_lock(&working_flag_mutex);
+        const PthreadMutexGuard working_lock(working_flag_mutex);
         tmp_counter += Delete_by_range(&((*root)->left_son_ptr), boxpoint, false, is_downsample);
         if (rebuild_flag)
         {
-            pthread_mutex_lock(&rebuild_logger_mutex_lock);
-            Rebuild_Logger.push(delete_box_log);
-            pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+            const PthreadMutexGuard logger_lock(rebuild_logger_mutex_lock);
+            record_rebuild_operation_locked(delete_box_log);
         }
-        pthread_mutex_unlock(&working_flag_mutex);
     }
     if ((Rebuild_Ptr == nullptr) || (*root)->right_son_ptr != *Rebuild_Ptr)
     {
@@ -844,33 +1428,28 @@ int KD_TREE<PointType>::Delete_by_range(KD_TREE_NODE **root, BoxPointType boxpoi
     }
     else
     {
-        pthread_mutex_lock(&working_flag_mutex);
+        const PthreadMutexGuard working_lock(working_flag_mutex);
         tmp_counter += Delete_by_range(&((*root)->right_son_ptr), boxpoint, false, is_downsample);
         if (rebuild_flag)
         {
-            pthread_mutex_lock(&rebuild_logger_mutex_lock);
-            Rebuild_Logger.push(delete_box_log);
-            pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+            const PthreadMutexGuard logger_lock(rebuild_logger_mutex_lock);
+            record_rebuild_operation_locked(delete_box_log);
         }
-        pthread_mutex_unlock(&working_flag_mutex);
     }
     Update(*root);
-    if (Rebuild_Ptr != nullptr && *Rebuild_Ptr == *root && (*root)->TreeSize < Multi_Thread_Rebuild_Point_Num)
-        Rebuild_Ptr = nullptr;
+    cancel_rebuild_if_small_locked(root);
     bool need_rebuild = allow_rebuild & Criterion_Check((*root));
     if (need_rebuild)
         Rebuild(root);
-    if ((*root) != nullptr)
-        (*root)->working_flag = false;
     return tmp_counter;
 }
 
+// Deletes one exact point inside the caller's exclusive graph transaction.
 template <typename PointType>
 void KD_TREE<PointType>::Delete_by_point(KD_TREE_NODE **root, PointType point, bool allow_rebuild)
 {
     if ((*root) == nullptr || (*root)->tree_deleted)
         return;
-    (*root)->working_flag = true;
     Push_Down(*root);
     if (same_point((*root)->point, point) && !(*root)->point_deleted)
     {
@@ -892,15 +1471,14 @@ void KD_TREE<PointType>::Delete_by_point(KD_TREE_NODE **root, PointType point, b
         }
         else
         {
-            pthread_mutex_lock(&working_flag_mutex);
+            const PthreadMutexGuard working_lock(working_flag_mutex);
             Delete_by_point(&(*root)->left_son_ptr, point, false);
             if (rebuild_flag)
             {
-                pthread_mutex_lock(&rebuild_logger_mutex_lock);
-                Rebuild_Logger.push(delete_log);
-                pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+                const PthreadMutexGuard logger_lock(
+                    rebuild_logger_mutex_lock);
+                record_rebuild_operation_locked(delete_log);
             }
-            pthread_mutex_unlock(&working_flag_mutex);
         }
     }
     else
@@ -911,34 +1489,30 @@ void KD_TREE<PointType>::Delete_by_point(KD_TREE_NODE **root, PointType point, b
         }
         else
         {
-            pthread_mutex_lock(&working_flag_mutex);
+            const PthreadMutexGuard working_lock(working_flag_mutex);
             Delete_by_point(&(*root)->right_son_ptr, point, false);
             if (rebuild_flag)
             {
-                pthread_mutex_lock(&rebuild_logger_mutex_lock);
-                Rebuild_Logger.push(delete_log);
-                pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+                const PthreadMutexGuard logger_lock(
+                    rebuild_logger_mutex_lock);
+                record_rebuild_operation_locked(delete_log);
             }
-            pthread_mutex_unlock(&working_flag_mutex);
         }
     }
     Update(*root);
-    if (Rebuild_Ptr != nullptr && *Rebuild_Ptr == *root && (*root)->TreeSize < Multi_Thread_Rebuild_Point_Num)
-        Rebuild_Ptr = nullptr;
+    cancel_rebuild_if_small_locked(root);
     bool need_rebuild = allow_rebuild & Criterion_Check((*root));
     if (need_rebuild)
         Rebuild(root);
-    if ((*root) != nullptr)
-        (*root)->working_flag = false;
     return;
 }
 
+// Restores one box inside the caller's exclusive graph transaction.
 template <typename PointType>
 void KD_TREE<PointType>::Add_by_range(KD_TREE_NODE **root, BoxPointType boxpoint, bool allow_rebuild)
 {
     if ((*root) == nullptr)
         return;
-    (*root)->working_flag = true;
     Push_Down(*root);
     if (boxpoint.vertex_max[0] <= (*root)->node_range_x[0] || boxpoint.vertex_min[0] > (*root)->node_range_x[1])
         return;
@@ -969,15 +1543,13 @@ void KD_TREE<PointType>::Add_by_range(KD_TREE_NODE **root, BoxPointType boxpoint
     }
     else
     {
-        pthread_mutex_lock(&working_flag_mutex);
+        const PthreadMutexGuard working_lock(working_flag_mutex);
         Add_by_range(&((*root)->left_son_ptr), boxpoint, false);
         if (rebuild_flag)
         {
-            pthread_mutex_lock(&rebuild_logger_mutex_lock);
-            Rebuild_Logger.push(add_box_log);
-            pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+            const PthreadMutexGuard logger_lock(rebuild_logger_mutex_lock);
+            record_rebuild_operation_locked(add_box_log);
         }
-        pthread_mutex_unlock(&working_flag_mutex);
     }
     if ((Rebuild_Ptr == nullptr) || (*root)->right_son_ptr != *Rebuild_Ptr)
     {
@@ -985,40 +1557,35 @@ void KD_TREE<PointType>::Add_by_range(KD_TREE_NODE **root, BoxPointType boxpoint
     }
     else
     {
-        pthread_mutex_lock(&working_flag_mutex);
+        const PthreadMutexGuard working_lock(working_flag_mutex);
         Add_by_range(&((*root)->right_son_ptr), boxpoint, false);
         if (rebuild_flag)
         {
-            pthread_mutex_lock(&rebuild_logger_mutex_lock);
-            Rebuild_Logger.push(add_box_log);
-            pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+            const PthreadMutexGuard logger_lock(rebuild_logger_mutex_lock);
+            record_rebuild_operation_locked(add_box_log);
         }
-        pthread_mutex_unlock(&working_flag_mutex);
     }
     Update(*root);
-    if (Rebuild_Ptr != nullptr && *Rebuild_Ptr == *root && (*root)->TreeSize < Multi_Thread_Rebuild_Point_Num)
-        Rebuild_Ptr = nullptr;
+    cancel_rebuild_if_small_locked(root);
     bool need_rebuild = allow_rebuild & Criterion_Check((*root));
     if (need_rebuild)
         Rebuild(root);
-    if ((*root) != nullptr)
-        (*root)->working_flag = false;
     return;
 }
 
+// Inserts one point inside the caller's exclusive graph transaction.
 template <typename PointType>
-void KD_TREE<PointType>::Add_by_point(KD_TREE_NODE **root, PointType point, bool allow_rebuild, int father_axis)
+void KD_TREE<PointType>::Add_by_point(KD_TREE_NODE **root, PointType point, bool allow_rebuild, int father_axis, NodeOwnership ownership)
 {
     if (*root == nullptr)
     {
-        *root = new KD_TREE_NODE;
+        *root = create_tree_node(ownership);
         InitTreeNode(*root);
         (*root)->point = point;
         (*root)->division_axis = (father_axis + 1) % 3;
         Update(*root);
         return;
     }
-    (*root)->working_flag = true;
     Operation_Logger_Type add_log;
     struct timespec Timeout;
     add_log.op = ADD_POINT;
@@ -1028,76 +1595,85 @@ void KD_TREE<PointType>::Add_by_point(KD_TREE_NODE **root, PointType point, bool
     {
         if ((Rebuild_Ptr == nullptr) || (*root)->left_son_ptr != *Rebuild_Ptr)
         {
-            Add_by_point(&(*root)->left_son_ptr, point, allow_rebuild, (*root)->division_axis);
+            Add_by_point(&(*root)->left_son_ptr, point, allow_rebuild, (*root)->division_axis, ownership);
         }
         else
         {
-            pthread_mutex_lock(&working_flag_mutex);
-            Add_by_point(&(*root)->left_son_ptr, point, false, (*root)->division_axis);
+            const PthreadMutexGuard working_lock(working_flag_mutex);
+            Add_by_point(&(*root)->left_son_ptr, point, false, (*root)->division_axis, ownership);
             if (rebuild_flag)
             {
-                pthread_mutex_lock(&rebuild_logger_mutex_lock);
-                Rebuild_Logger.push(add_log);
-                pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+                const PthreadMutexGuard logger_lock(
+                    rebuild_logger_mutex_lock);
+                record_rebuild_operation_locked(add_log);
             }
-            pthread_mutex_unlock(&working_flag_mutex);
         }
     }
     else
     {
         if ((Rebuild_Ptr == nullptr) || (*root)->right_son_ptr != *Rebuild_Ptr)
         {
-            Add_by_point(&(*root)->right_son_ptr, point, allow_rebuild, (*root)->division_axis);
+            Add_by_point(&(*root)->right_son_ptr, point, allow_rebuild, (*root)->division_axis, ownership);
         }
         else
         {
-            pthread_mutex_lock(&working_flag_mutex);
-            Add_by_point(&(*root)->right_son_ptr, point, false, (*root)->division_axis);
+            const PthreadMutexGuard working_lock(working_flag_mutex);
+            Add_by_point(&(*root)->right_son_ptr, point, false, (*root)->division_axis, ownership);
             if (rebuild_flag)
             {
-                pthread_mutex_lock(&rebuild_logger_mutex_lock);
-                Rebuild_Logger.push(add_log);
-                pthread_mutex_unlock(&rebuild_logger_mutex_lock);
+                const PthreadMutexGuard logger_lock(
+                    rebuild_logger_mutex_lock);
+                record_rebuild_operation_locked(add_log);
             }
-            pthread_mutex_unlock(&working_flag_mutex);
         }
     }
     Update(*root);
-    if (Rebuild_Ptr != nullptr && *Rebuild_Ptr == *root && (*root)->TreeSize < Multi_Thread_Rebuild_Point_Num)
-        Rebuild_Ptr = nullptr;
+    cancel_rebuild_if_small_locked(root);
     bool need_rebuild = allow_rebuild & Criterion_Check((*root));
     if (need_rebuild)
         Rebuild(root);
-    if ((*root) != nullptr)
-        (*root)->working_flag = false;
     return;
 }
 
+// Traverses one subtree and maintains the call-owned farthest-first heap.
 template <typename PointType>
-void KD_TREE<PointType>::Search(KD_TREE_NODE *root, int k_nearest, PointType point, MANUAL_HEAP &q, float max_dist)
+void KD_TREE<PointType>::Search(
+    KD_TREE_NODE *root,
+    int k_nearest,
+    PointType point,
+    MANUAL_HEAP<2 * kNearestNeighborCapacity> &q,
+    float max_dist,
+    bool apply_parent_flags,
+    bool parent_tree_deleted,
+    bool parent_tree_downsample_deleted)
 {
-    if (root == nullptr || root->tree_deleted)
+    if (root == nullptr)
+        return;
+    const bool tree_downsample_deleted =
+        apply_parent_flags
+            ? root->tree_downsample_deleted ||
+                  parent_tree_downsample_deleted
+            : root->tree_downsample_deleted;
+    const bool tree_deleted =
+        apply_parent_flags
+            ? parent_tree_deleted || tree_downsample_deleted
+            : root->tree_deleted;
+    if (tree_deleted)
         return;
     float cur_dist = calc_box_dist(root, point);
     float max_dist_sqr = max_dist * max_dist;
     if (cur_dist > max_dist_sqr)
         return;
-    int retval;
-    if (root->need_push_down_to_left || root->need_push_down_to_right)
-    {
-        retval = pthread_mutex_trylock(&(root->push_down_mutex_lock));
-        if (retval == 0)
-        {
-            Push_Down(root);
-            pthread_mutex_unlock(&(root->push_down_mutex_lock));
-        }
-        else
-        {
-            pthread_mutex_lock(&(root->push_down_mutex_lock));
-            pthread_mutex_unlock(&(root->push_down_mutex_lock));
-        }
-    }
-    if (!root->point_deleted)
+    const bool point_downsample_deleted =
+        apply_parent_flags
+            ? root->point_downsample_deleted ||
+                  parent_tree_downsample_deleted
+            : root->point_downsample_deleted;
+    const bool point_deleted =
+        apply_parent_flags
+            ? tree_deleted || point_downsample_deleted
+            : root->point_deleted;
+    if (!point_deleted)
     {
         float dist = calc_dist(point, root->point);
         if (dist <= max_dist_sqr && (q.size() < k_nearest || dist < q.top().dist))
@@ -1108,156 +1684,89 @@ void KD_TREE<PointType>::Search(KD_TREE_NODE *root, int k_nearest, PointType poi
             q.push(current_point);
         }
     }
-    int cur_search_counter;
-    float dist_left_node = calc_box_dist(root->left_son_ptr, point);
-    float dist_right_node = calc_box_dist(root->right_son_ptr, point);
-    if (q.size() < k_nearest || dist_left_node < q.top().dist && dist_right_node < q.top().dist)
+    KD_TREE_NODE *left_son_ptr = root->left_son_ptr;
+    KD_TREE_NODE *right_son_ptr = root->right_son_ptr;
+    const bool apply_left_flags =
+        apply_parent_flags || root->need_push_down_to_left;
+    const bool apply_right_flags =
+        apply_parent_flags || root->need_push_down_to_right;
+    float dist_left_node = calc_box_dist(left_son_ptr, point);
+    float dist_right_node = calc_box_dist(right_son_ptr, point);
+    if (q.size() < k_nearest ||
+        (dist_left_node < q.top().dist && dist_right_node < q.top().dist))
     {
         if (dist_left_node <= dist_right_node)
         {
-            if (Rebuild_Ptr == nullptr || *Rebuild_Ptr != root->left_son_ptr)
-            {
-                Search(root->left_son_ptr, k_nearest, point, q, max_dist);
-            }
-            else
-            {
-                pthread_mutex_lock(&search_flag_mutex);
-                while (search_mutex_counter == -1)
-                {
-                    pthread_mutex_unlock(&search_flag_mutex);
-                    usleep(1);
-                    pthread_mutex_lock(&search_flag_mutex);
-                }
-                search_mutex_counter += 1;
-                pthread_mutex_unlock(&search_flag_mutex);
-                Search(root->left_son_ptr, k_nearest, point, q, max_dist);
-                pthread_mutex_lock(&search_flag_mutex);
-                search_mutex_counter -= 1;
-                pthread_mutex_unlock(&search_flag_mutex);
-            }
+            Search(
+                left_son_ptr,
+                k_nearest,
+                point,
+                q,
+                max_dist,
+                apply_left_flags,
+                tree_deleted,
+                tree_downsample_deleted);
             if (q.size() < k_nearest || dist_right_node < q.top().dist)
-            {
-                if (Rebuild_Ptr == nullptr || *Rebuild_Ptr != root->right_son_ptr)
-                {
-                    Search(root->right_son_ptr, k_nearest, point, q, max_dist);
-                }
-                else
-                {
-                    pthread_mutex_lock(&search_flag_mutex);
-                    while (search_mutex_counter == -1)
-                    {
-                        pthread_mutex_unlock(&search_flag_mutex);
-                        usleep(1);
-                        pthread_mutex_lock(&search_flag_mutex);
-                    }
-                    search_mutex_counter += 1;
-                    pthread_mutex_unlock(&search_flag_mutex);
-                    Search(root->right_son_ptr, k_nearest, point, q, max_dist);
-                    pthread_mutex_lock(&search_flag_mutex);
-                    search_mutex_counter -= 1;
-                    pthread_mutex_unlock(&search_flag_mutex);
-                }
-            }
+                Search(
+                    right_son_ptr,
+                    k_nearest,
+                    point,
+                    q,
+                    max_dist,
+                    apply_right_flags,
+                    tree_deleted,
+                    tree_downsample_deleted);
         }
         else
         {
-            if (Rebuild_Ptr == nullptr || *Rebuild_Ptr != root->right_son_ptr)
-            {
-                Search(root->right_son_ptr, k_nearest, point, q, max_dist);
-            }
-            else
-            {
-                pthread_mutex_lock(&search_flag_mutex);
-                while (search_mutex_counter == -1)
-                {
-                    pthread_mutex_unlock(&search_flag_mutex);
-                    usleep(1);
-                    pthread_mutex_lock(&search_flag_mutex);
-                }
-                search_mutex_counter += 1;
-                pthread_mutex_unlock(&search_flag_mutex);
-                Search(root->right_son_ptr, k_nearest, point, q, max_dist);
-                pthread_mutex_lock(&search_flag_mutex);
-                search_mutex_counter -= 1;
-                pthread_mutex_unlock(&search_flag_mutex);
-            }
+            Search(
+                right_son_ptr,
+                k_nearest,
+                point,
+                q,
+                max_dist,
+                apply_right_flags,
+                tree_deleted,
+                tree_downsample_deleted);
             if (q.size() < k_nearest || dist_left_node < q.top().dist)
-            {
-                if (Rebuild_Ptr == nullptr || *Rebuild_Ptr != root->left_son_ptr)
-                {
-                    Search(root->left_son_ptr, k_nearest, point, q, max_dist);
-                }
-                else
-                {
-                    pthread_mutex_lock(&search_flag_mutex);
-                    while (search_mutex_counter == -1)
-                    {
-                        pthread_mutex_unlock(&search_flag_mutex);
-                        usleep(1);
-                        pthread_mutex_lock(&search_flag_mutex);
-                    }
-                    search_mutex_counter += 1;
-                    pthread_mutex_unlock(&search_flag_mutex);
-                    Search(root->left_son_ptr, k_nearest, point, q, max_dist);
-                    pthread_mutex_lock(&search_flag_mutex);
-                    search_mutex_counter -= 1;
-                    pthread_mutex_unlock(&search_flag_mutex);
-                }
-            }
+                Search(
+                    left_son_ptr,
+                    k_nearest,
+                    point,
+                    q,
+                    max_dist,
+                    apply_left_flags,
+                    tree_deleted,
+                    tree_downsample_deleted);
         }
     }
     else
     {
         if (dist_left_node < q.top().dist)
-        {
-            if (Rebuild_Ptr == nullptr || *Rebuild_Ptr != root->left_son_ptr)
-            {
-                Search(root->left_son_ptr, k_nearest, point, q, max_dist);
-            }
-            else
-            {
-                pthread_mutex_lock(&search_flag_mutex);
-                while (search_mutex_counter == -1)
-                {
-                    pthread_mutex_unlock(&search_flag_mutex);
-                    usleep(1);
-                    pthread_mutex_lock(&search_flag_mutex);
-                }
-                search_mutex_counter += 1;
-                pthread_mutex_unlock(&search_flag_mutex);
-                Search(root->left_son_ptr, k_nearest, point, q, max_dist);
-                pthread_mutex_lock(&search_flag_mutex);
-                search_mutex_counter -= 1;
-                pthread_mutex_unlock(&search_flag_mutex);
-            }
-        }
+            Search(
+                left_son_ptr,
+                k_nearest,
+                point,
+                q,
+                max_dist,
+                apply_left_flags,
+                tree_deleted,
+                tree_downsample_deleted);
         if (dist_right_node < q.top().dist)
-        {
-            if (Rebuild_Ptr == nullptr || *Rebuild_Ptr != root->right_son_ptr)
-            {
-                Search(root->right_son_ptr, k_nearest, point, q, max_dist);
-            }
-            else
-            {
-                pthread_mutex_lock(&search_flag_mutex);
-                while (search_mutex_counter == -1)
-                {
-                    pthread_mutex_unlock(&search_flag_mutex);
-                    usleep(1);
-                    pthread_mutex_lock(&search_flag_mutex);
-                }
-                search_mutex_counter += 1;
-                pthread_mutex_unlock(&search_flag_mutex);
-                Search(root->right_son_ptr, k_nearest, point, q, max_dist);
-                pthread_mutex_lock(&search_flag_mutex);
-                search_mutex_counter -= 1;
-                pthread_mutex_unlock(&search_flag_mutex);
-            }
-        }
+            Search(
+                right_son_ptr,
+                k_nearest,
+                point,
+                q,
+                max_dist,
+                apply_right_flags,
+                tree_deleted,
+                tree_downsample_deleted);
     }
     return;
 }
 
+// Traverses one stable subtree and appends points inside the half-open box.
 template <typename PointType>
 void KD_TREE<PointType>::Search_by_range(KD_TREE_NODE *root, BoxPointType boxpoint, PointVector &Storage)
 {
@@ -1278,31 +1787,14 @@ void KD_TREE<PointType>::Search_by_range(KD_TREE_NODE *root, BoxPointType boxpoi
     if (boxpoint.vertex_min[0] <= root->point.x && boxpoint.vertex_max[0] > root->point.x && boxpoint.vertex_min[1] <= root->point.y && boxpoint.vertex_max[1] > root->point.y && boxpoint.vertex_min[2] <= root->point.z && boxpoint.vertex_max[2] > root->point.z)
     {
         if (!root->point_deleted)
-            Storage.push_back(root->point);
+            append_bounded_point(Storage, root->point);
     }
-    if ((Rebuild_Ptr == nullptr) || root->left_son_ptr != *Rebuild_Ptr)
-    {
-        Search_by_range(root->left_son_ptr, boxpoint, Storage);
-    }
-    else
-    {
-        pthread_mutex_lock(&search_flag_mutex);
-        Search_by_range(root->left_son_ptr, boxpoint, Storage);
-        pthread_mutex_unlock(&search_flag_mutex);
-    }
-    if ((Rebuild_Ptr == nullptr) || root->right_son_ptr != *Rebuild_Ptr)
-    {
-        Search_by_range(root->right_son_ptr, boxpoint, Storage);
-    }
-    else
-    {
-        pthread_mutex_lock(&search_flag_mutex);
-        Search_by_range(root->right_son_ptr, boxpoint, Storage);
-        pthread_mutex_unlock(&search_flag_mutex);
-    }
+    Search_by_range(root->left_son_ptr, boxpoint, Storage);
+    Search_by_range(root->right_son_ptr, boxpoint, Storage);
     return;
 }
 
+// Traverses one stable subtree and appends points within the inclusive radius.
 template <typename PointType>
 void KD_TREE<PointType>::Search_by_radius(KD_TREE_NODE *root, PointType point, float radius, PointVector &Storage)
 {
@@ -1321,28 +1813,10 @@ void KD_TREE<PointType>::Search_by_radius(KD_TREE_NODE *root, PointType point, f
         return;
     }
     if (!root->point_deleted && calc_dist(root->point, point) <= radius * radius){
-        Storage.push_back(root->point);
+        append_bounded_point(Storage, root->point);
     }
-    if ((Rebuild_Ptr == nullptr) || root->left_son_ptr != *Rebuild_Ptr)
-    {
-        Search_by_radius(root->left_son_ptr, point, radius, Storage);
-    }
-    else
-    {
-        pthread_mutex_lock(&search_flag_mutex);
-        Search_by_radius(root->left_son_ptr, point, radius, Storage);
-        pthread_mutex_unlock(&search_flag_mutex);
-    }
-    if ((Rebuild_Ptr == nullptr) || root->right_son_ptr != *Rebuild_Ptr)
-    {
-        Search_by_radius(root->right_son_ptr, point, radius, Storage);
-    }
-    else
-    {
-        pthread_mutex_lock(&search_flag_mutex);
-        Search_by_radius(root->right_son_ptr, point, radius, Storage);
-        pthread_mutex_unlock(&search_flag_mutex);
-    }
+    Search_by_radius(root->left_son_ptr, point, radius, Storage);
+    Search_by_radius(root->right_son_ptr, point, radius, Storage);
     return;
 }
 
@@ -1371,6 +1845,7 @@ bool KD_TREE<PointType>::Criterion_Check(KD_TREE_NODE *root)
     return false;
 }
 
+// Propagates deferred deletion flags and logs crossings of a detached rebuild.
 template <typename PointType>
 void KD_TREE<PointType>::Push_Down(KD_TREE_NODE *root)
 {
@@ -1382,6 +1857,7 @@ void KD_TREE<PointType>::Push_Down(KD_TREE_NODE *root)
     operation.tree_downsample_deleted = root->tree_downsample_deleted;
     if (root->need_push_down_to_left && root->left_son_ptr != nullptr)
     {
+        pthread_mutex_lock(&(root->left_son_ptr->push_down_mutex_lock));
         if (Rebuild_Ptr == nullptr || *Rebuild_Ptr != root->left_son_ptr)
         {
             root->left_son_ptr->tree_downsample_deleted |= root->tree_downsample_deleted;
@@ -1416,15 +1892,17 @@ void KD_TREE<PointType>::Push_Down(KD_TREE_NODE *root)
             if (rebuild_flag)
             {
                 pthread_mutex_lock(&rebuild_logger_mutex_lock);
-                Rebuild_Logger.push(operation);
+                record_rebuild_operation_locked(operation);
                 pthread_mutex_unlock(&rebuild_logger_mutex_lock);
             }
             root->need_push_down_to_left = false;
             pthread_mutex_unlock(&working_flag_mutex);
         }
+        pthread_mutex_unlock(&(root->left_son_ptr->push_down_mutex_lock));
     }
     if (root->need_push_down_to_right && root->right_son_ptr != nullptr)
     {
+        pthread_mutex_lock(&(root->right_son_ptr->push_down_mutex_lock));
         if (Rebuild_Ptr == nullptr || *Rebuild_Ptr != root->right_son_ptr)
         {
             root->right_son_ptr->tree_downsample_deleted |= root->tree_downsample_deleted;
@@ -1459,12 +1937,13 @@ void KD_TREE<PointType>::Push_Down(KD_TREE_NODE *root)
             if (rebuild_flag)
             {
                 pthread_mutex_lock(&rebuild_logger_mutex_lock);
-                Rebuild_Logger.push(operation);
+                record_rebuild_operation_locked(operation);
                 pthread_mutex_unlock(&rebuild_logger_mutex_lock);
             }
             root->need_push_down_to_right = false;
             pthread_mutex_unlock(&working_flag_mutex);
         }
+        pthread_mutex_unlock(&(root->right_son_ptr->push_down_mutex_lock));
     }
     return;
 }
@@ -1638,6 +2117,7 @@ void KD_TREE<PointType>::Update(KD_TREE_NODE *root)
     return;
 }
 
+// Copies one subtree into bounded scratch and records deleted values by mode.
 template <typename PointType>
 void KD_TREE<PointType>::flatten(KD_TREE_NODE *root, PointVector &Storage, delete_point_storage_set storage_type)
 {
@@ -1646,7 +2126,7 @@ void KD_TREE<PointType>::flatten(KD_TREE_NODE *root, PointVector &Storage, delet
     Push_Down(root);
     if (!root->point_deleted)
     {
-        Storage.push_back(root->point);
+        append_bounded_point(Storage, root->point);
     }
     flatten(root->left_son_ptr, Storage, storage_type);
     flatten(root->right_son_ptr, Storage, storage_type);
@@ -1657,13 +2137,13 @@ void KD_TREE<PointType>::flatten(KD_TREE_NODE *root, PointVector &Storage, delet
     case DELETE_POINTS_REC:
         if (root->point_deleted && !root->point_downsample_deleted)
         {
-            Points_deleted.push_back(root->point);
+            record_deleted_point(Points_deleted, root->point);
         }
         break;
     case MULTI_THREAD_REC:
         if (root->point_deleted && !root->point_downsample_deleted)
         {
-            Multithread_Points_deleted.push_back(root->point);
+            record_deleted_point(Multithread_Points_deleted, root->point);
         }
         break;
     default:
@@ -1672,17 +2152,18 @@ void KD_TREE<PointType>::flatten(KD_TREE_NODE *root, PointVector &Storage, delet
     return;
 }
 
+// Recursively destroys one graph and releases its selected ownership counters.
 template <typename PointType>
-void KD_TREE<PointType>::delete_tree_nodes(KD_TREE_NODE **root)
+void KD_TREE<PointType>::delete_tree_nodes(KD_TREE_NODE **root, NodeOwnership ownership)
 {
     if (*root == nullptr)
         return;
     Push_Down(*root);
-    delete_tree_nodes(&(*root)->left_son_ptr);
-    delete_tree_nodes(&(*root)->right_son_ptr);
+    delete_tree_nodes(&(*root)->left_son_ptr, ownership);
+    delete_tree_nodes(&(*root)->right_son_ptr, ownership);
 
     pthread_mutex_destroy(&(*root)->push_down_mutex_lock);
-    delete *root;
+    destroy_tree_node(*root, ownership);
     *root = nullptr;
 
     return;

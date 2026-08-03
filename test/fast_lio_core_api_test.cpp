@@ -16,9 +16,11 @@ using fast_lio::core::FrameResultLease;
 using fast_lio::core::ImuSample;
 using fast_lio::core::InputDiscontinuityReason;
 using fast_lio::core::InputResult;
+using fast_lio::core::MapMemoryStatistics;
 using fast_lio::core::Mid360Frame;
 using fast_lio::core::ResultCallback;
 using fast_lio::core::StartResult;
+using fast_lio::core::TerminalFaultReason;
 
 using StartSignature = StartResult (FastLioCore::*)();
 using StopSignature = void (FastLioCore::*)() noexcept;
@@ -37,6 +39,21 @@ static_assert(!std::is_copy_assignable_v<FastLioCore>);
 static_assert(!std::is_move_constructible_v<FastLioCore>);
 static_assert(!std::is_move_assignable_v<FastLioCore>);
 static_assert(sizeof(FastLioCore) == sizeof(void*));
+static_assert(std::is_same_v<
+              decltype(CoreState{}.map_memory),
+              MapMemoryStatistics>);
+static_assert(std::is_trivially_copyable_v<MapMemoryStatistics>);
+static_assert(static_cast<int>(TerminalFaultReason::kInvalidInput) == 0);
+static_assert(static_cast<int>(TerminalFaultReason::kImuProcessing) == 1);
+static_assert(static_cast<int>(TerminalFaultReason::kPropagationProof) == 2);
+static_assert(static_cast<int>(TerminalFaultReason::kSourcePointCapacity) == 3);
+static_assert(static_cast<int>(TerminalFaultReason::kMapCommit) == 4);
+static_assert(static_cast<int>(TerminalFaultReason::kInternalInvariant) == 5);
+static_assert(
+    static_cast<int>(TerminalFaultReason::kResultCallbackException) == 6);
+static_assert(
+    static_cast<int>(TerminalFaultReason::kEventCallbackException) == 7);
+static_assert(static_cast<int>(TerminalFaultReason::kMapCapacity) == 8);
 static_assert(static_cast<int>(CoreLifecycle::kCreated) == 0);
 static_assert(static_cast<int>(CoreLifecycle::kStarting) == 1);
 static_assert(static_cast<int>(CoreLifecycle::kRunning) == 2);
@@ -74,7 +91,19 @@ static_assert(
 
 // Runs the public-header and compile-time API contract checks.
 int main() {
-  return verifyFastLioConfigHeaderContract() &&
+  const MapMemoryStatistics memory;
+  const bool memory_defaults_are_zero =
+      memory.published_nodes == 0U &&
+      memory.rebuild_candidate_nodes == 0U &&
+      memory.detached_old_pending_delete_nodes == 0U &&
+      memory.live_nodes == 0U &&
+      memory.live_nodes_high_water == 0U &&
+      memory.live_nodes_limit == 0U &&
+      memory.rebuild_log_operations == 0U &&
+      memory.rebuild_log_operations_high_water == 0U &&
+      memory.rebuild_log_operations_limit == 0U;
+  return memory_defaults_are_zero &&
+          verifyFastLioConfigHeaderContract() &&
           verifyFastLioResultHeaderContract()
       ? 0
       : 1;

@@ -81,10 +81,10 @@ inline float squaredDistance(const Point& left, const Point& right) {
  * template precision, and strict greater-than rejection are unchanged.
  * points.size() >= kNearestNeighborCount is a caller precondition.
  */
-template <typename Scalar>
+template <typename Scalar, typename PointContainer>
 inline bool estimatePlane(
     Plane<Scalar>& result,
-    const PointVector& points,
+    const PointContainer& points,
     const Scalar& threshold) {
   Eigen::Matrix<Scalar, kNearestNeighborCount, 3> coefficients;
   Eigen::Matrix<Scalar, kNearestNeighborCount, 1> right_hand_side;

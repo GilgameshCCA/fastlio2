@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstddef>
 #include <iostream>
+#include <new>
 #include <thread>
 
 #include <omp.h>
@@ -11,6 +12,11 @@ namespace {
 
 using fast_lio::phase6_test::AllocationSnapshot;
 using fast_lio::phase6_test::ScopedAllocationCounter;
+
+// Forces the C++17 aligned allocation overloads in the standalone probe.
+struct alignas(64) AlignedValue {
+  int value = 0;
+};
 
 // Keeps one allocated pointer visible so the compiler cannot remove the call.
 __attribute__((noinline)) void consumePointer(int* pointer) {
@@ -37,6 +43,22 @@ void verifyRegisteredThread() {
   require(result.allocations == 1, "registered allocation count mismatch");
   require(result.deallocations == 1, "registered deallocation count mismatch");
   require(result.allocated_bytes >= sizeof(int), "allocated bytes missing");
+}
+
+// Verifies the nonthrowing aligned C++17 allocation form is not omitted.
+void verifyAlignedNothrowAllocation() {
+  ScopedAllocationCounter counter;
+  AlignedValue* value = new (std::nothrow) AlignedValue;
+  require(value != nullptr, "aligned nothrow allocation failed");
+  consumePointer(&value->value);
+  delete value;
+  const AllocationSnapshot result = counter.stop();
+  require(result.allocations == 1,
+          "aligned nothrow allocation count mismatch");
+  require(result.deallocations == 1,
+          "aligned nothrow deallocation count mismatch");
+  require(result.allocated_bytes >= sizeof(AlignedValue),
+          "aligned nothrow allocated bytes missing");
 }
 
 // Verifies an unregistered background thread is outside the scoped evidence.
@@ -131,6 +153,7 @@ void verifyRegisteredOpenMpTeam() {
 int main() {
   try {
     verifyRegisteredThread();
+    verifyAlignedNothrowAllocation();
     verifyUnregisteredThread();
     verifyRegisteredWorker();
     verifyRegisteredOpenMpTeam();

@@ -2,10 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstddef>
 #include <filesystem>
+#include <limits>
 #include <memory>
-#include <sstream>
 #include <string>
 
 namespace fast_lio {
@@ -15,22 +16,41 @@ namespace {
 constexpr std::size_t kPcdFieldsPerPoint = 8;
 constexpr std::size_t kPcdChunkPoints = 1024;
 
-// Returns a PCD v0.7 header for one packed eight-float binary payload.
-std::string pcdHeader(std::size_t point_count) {
-  std::ostringstream output;
-  output
-      << "# .PCD v0.7 - Point Cloud Data file format\n"
-      << "VERSION 0.7\n"
-      << "FIELDS x y z intensity normal_x normal_y normal_z curvature\n"
-      << "SIZE 4 4 4 4 4 4 4 4\n"
-      << "TYPE F F F F F F F F\n"
-      << "COUNT 1 1 1 1 1 1 1 1\n"
-      << "WIDTH " << point_count << "\n"
-      << "HEIGHT 1\n"
-      << "VIEWPOINT 0 0 0 1 0 0 0\n"
-      << "POINTS " << point_count << "\n"
-      << "DATA binary\n";
-  return output.str();
+constexpr char kPcdHeaderPrefix[] =
+    "# .PCD v0.7 - Point Cloud Data file format\n"
+    "VERSION 0.7\n"
+    "FIELDS x y z intensity normal_x normal_y normal_z curvature\n"
+    "SIZE 4 4 4 4 4 4 4 4\n"
+    "TYPE F F F F F F F F\n"
+    "COUNT 1 1 1 1 1 1 1 1\n"
+    "WIDTH ";
+constexpr char kPcdHeaderMiddle[] =
+    "\nHEIGHT 1\n"
+    "VIEWPOINT 0 0 0 1 0 0 0\n"
+    "POINTS ";
+constexpr char kPcdHeaderSuffix[] = "\nDATA binary\n";
+
+// Rebuilds one exact PCD v0.7 header in retained string capacity.
+void preparePcdHeader(
+    const std::size_t point_count,
+    std::string& output) {
+  std::array<char, std::numeric_limits<std::size_t>::digits10 + 2U>
+      count_text{};
+  const auto converted = std::to_chars(
+      count_text.data(),
+      count_text.data() + count_text.size(),
+      point_count);
+  const std::size_t count_size = static_cast<std::size_t>(
+      converted.ptr - count_text.data());
+  output.clear();
+  output.reserve(
+      sizeof(kPcdHeaderPrefix) + sizeof(kPcdHeaderMiddle) +
+      sizeof(kPcdHeaderSuffix) + 2U * count_size);
+  output.append(kPcdHeaderPrefix, sizeof(kPcdHeaderPrefix) - 1U);
+  output.append(count_text.data(), count_size);
+  output.append(kPcdHeaderMiddle, sizeof(kPcdHeaderMiddle) - 1U);
+  output.append(count_text.data(), count_size);
+  output.append(kPcdHeaderSuffix, sizeof(kPcdHeaderSuffix) - 1U);
 }
 
 // Packs one bounded chunk in the manifest's exact field order.
@@ -122,8 +142,9 @@ RuntimeOutputStatus RuntimeOutput::flushPcdSegment() noexcept {
       return RuntimeOutputStatus::kPcdWriteFailed;
     }
 
-    const std::string header = pcdHeader(impl_->pcd_points.size());
-    if (!file->write(header.data(), header.size())) {
+    preparePcdHeader(impl_->pcd_points.size(), impl_->pcd_header);
+    if (!file->write(
+            impl_->pcd_header.data(), impl_->pcd_header.size())) {
       return RuntimeOutputStatus::kPcdWriteFailed;
     }
     std::array<float, kPcdFieldsPerPoint * kPcdChunkPoints> packed{};

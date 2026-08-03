@@ -24,7 +24,7 @@ void validateMid360PreprocessorConfig(
 void validateSensorFrontendConfig(
     const SensorFrontendConfig& config);
 
-// Rejects invalid mapping numeric values or extrinsic rotation.
+// Rejects invalid mapping numeric values, rotation, or map-node limit.
 void validateMappingConfig(const MappingConfig& config);
 
 // Rejects invalid integrated values and fixed-result-pool arithmetic.

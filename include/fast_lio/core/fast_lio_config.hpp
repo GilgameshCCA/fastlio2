@@ -35,6 +35,11 @@ namespace core {
 // Existing maximum source-point policy shared by frontend and mapping.
 inline constexpr std::size_t kMaximumMappingSourcePoints = 80000;
 
+// Accepted construction range and default for published physical map nodes.
+inline constexpr std::size_t kMinimumPublishedMapNodes = 80000;
+inline constexpr std::size_t kDefaultMaximumPublishedMapNodes = 500000;
+inline constexpr std::size_t kMaximumPublishedMapNodes = 500000;
+
 // Extra slots reserved for one publishing and one generating result.
 inline constexpr std::size_t kResultPoolExtraSlots = 2;
 
@@ -44,7 +49,8 @@ inline constexpr std::size_t kResultPoolExtraSlots = 2;
  * Distances are metres, FOV is degrees, IMU covariance values retain their
  * existing formula units, and rotations are row-major. Construction rejects
  * non-finite values, nonpositive leaf/cube/range values, invalid rotations,
- * and nonpositive iteration counts before owned algorithm state is created.
+ * nonpositive iteration counts, and map-node limits outside the published
+ * range before owned algorithm state is created.
  * This value contains no filter state, map state, ROS parameter handles, or
  * mutable reference to another module.
  */
@@ -78,6 +84,9 @@ struct MappingConfig {
   double gyroscope_bias_covariance = 0.0001;
   // Existing scalar accelerometer-bias covariance.
   double accelerometer_bias_covariance = 0.0001;
+  // Hard construction-time limit for published non-sentinel map nodes.
+  std::size_t maximum_published_map_nodes =
+      kDefaultMaximumPublishedMapNodes;
 };
 
 /**

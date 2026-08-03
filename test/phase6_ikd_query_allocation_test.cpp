@@ -7,7 +7,6 @@
 #include <cstddef>
 #include <iostream>
 #include <memory>
-#include <vector>
 
 namespace {
 
@@ -17,6 +16,7 @@ using fast_lio::phase6_test::AllocationSnapshot;
 using fast_lio::phase6_test::ScopedAllocationCounter;
 
 constexpr std::size_t kQueryRepetitions = 1000;
+using Tree = KD_TREE<Point>;
 
 // Stops the red test with one stable diagnostic when a contract is absent.
 void require(const bool condition, const char* message) {
@@ -52,30 +52,29 @@ bool samePoint(const Point& left, const Point& right) noexcept {
 // Runs the frozen five-neighbor query repeatedly after one uncounted prewarm.
 AllocationSnapshot runQueryWindow(bool& results_match) {
   PointVector points = makeGrid();
-  auto tree = std::make_unique<KD_TREE<Point>>();
+  auto tree = std::make_unique<Tree>();
   tree->Build(points);
 
   Point query = points[137U];
   query.x += 0.03F;
-  PointVector nearest;
-  std::vector<float> squared_distances;
-  tree->Nearest_Search(query, 5, nearest, squared_distances);
-  const PointVector expected_points = nearest;
-  const std::vector<float> expected_distances = squared_distances;
+  Tree::NearestNeighborResult nearest;
+  tree->Nearest_Search(query, nearest);
+  const Tree::NearestNeighborResult expected = nearest;
 
   results_match = true;
   ScopedAllocationCounter counter;
   for (std::size_t repetition = 0;
        repetition < kQueryRepetitions;
        ++repetition) {
-    tree->Nearest_Search(query, 5, nearest, squared_distances);
-    if (nearest.size() != expected_points.size() ||
-        squared_distances != expected_distances) {
+    tree->Nearest_Search(query, nearest);
+    if (nearest.size != expected.size) {
       results_match = false;
       continue;
     }
-    for (std::size_t index = 0; index < nearest.size(); ++index) {
-      if (!samePoint(nearest[index], expected_points[index])) {
+    for (std::size_t index = 0; index < nearest.size; ++index) {
+      if (!samePoint(nearest.points[index], expected.points[index]) ||
+          nearest.squared_distances[index] !=
+              expected.squared_distances[index]) {
         results_match = false;
       }
     }
@@ -85,7 +84,7 @@ AllocationSnapshot runQueryWindow(bool& results_match) {
 
 }  // namespace
 
-// Proves the current query retains values but violates the zero-allocation D6 boundary.
+// Proves repeated fixed-result queries preserve values with zero heap allocation.
 int main() {
   try {
     bool results_match = false;

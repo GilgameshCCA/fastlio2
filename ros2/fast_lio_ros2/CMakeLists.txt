@@ -368,6 +368,124 @@ if(BUILD_TESTING)
     fast_lio_ros2_output_channel_long_run_test PROPERTIES
     LABELS "phase5;output_channel;long_run;capacity"
   )
+  add_executable(phase6_ros2_memory_envelope_driver
+    test/phase6_memory_envelope_driver.cpp
+  )
+  ament_target_dependencies(
+    phase6_ros2_memory_envelope_driver
+    builtin_interfaces
+    livox_ros_driver2
+    nav_msgs
+    rclcpp
+    sensor_msgs)
+  add_dependencies(
+    phase6_ros2_memory_envelope_driver fastlio_mapping)
+
+  add_executable(phase6_ros2_map_capacity_fault_process
+    test/phase6_map_capacity_fault_process.cpp
+    test/node_test_support.cpp
+  )
+  target_link_libraries(
+    phase6_ros2_map_capacity_fault_process fast_lio_ros2_node)
+  target_include_directories(
+    phase6_ros2_map_capacity_fault_process PRIVATE src test)
+  target_compile_definitions(
+    phase6_ros2_map_capacity_fault_process PRIVATE
+    "FAST_LIO_ROS2_TEST_CONFIG_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/config/mid360.yaml\""
+  )
+
+  add_executable(phase6_mid360_core_oracle
+    test/phase6_mid360_core_oracle.cpp
+  )
+  ament_target_dependencies(
+    phase6_mid360_core_oracle
+    livox_ros_driver2
+    rclcpp
+    sensor_msgs)
+  target_link_libraries(
+    phase6_mid360_core_oracle
+    fast_lio_ros2_input_adapters
+    fast_lio_ros2_node)
+  target_include_directories(
+    phase6_mid360_core_oracle PRIVATE src)
+
+  add_executable(phase6_mid360_output_observer
+    test/phase6_mid360_output_observer.cpp
+  )
+  ament_target_dependencies(
+    phase6_mid360_output_observer
+    nav_msgs
+    rclcpp
+    sensor_msgs)
+
+  add_custom_target(phase6_ros2_mid360_memory_test
+    COMMAND
+      "${CMAKE_COMMAND}" -E env "PYTHONDONTWRITEBYTECODE=1"
+      "${Python3_EXECUTABLE}"
+      -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/test/phase6_mid360_replay_test.py"
+      --node
+      "${CMAKE_INSTALL_PREFIX}/lib/${PROJECT_NAME}/fastlio_mapping"
+      --config
+      "${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/config/mid360.yaml"
+      --oracle "$<TARGET_FILE:phase6_mid360_core_oracle>"
+      --observer "$<TARGET_FILE:phase6_mid360_output_observer>"
+      --monitor
+      "${FAST_LIO_REPOSITORY_ROOT}/test/monitor_process_memory.py"
+      --bag-root "${FAST_LIO_REPOSITORY_ROOT}/mid360"
+      --manifest
+      "${FAST_LIO_REPOSITORY_ROOT}/test/data/phase6_memory/mid360_content_manifest.tsv"
+      --output-root
+      "${CMAKE_CURRENT_BINARY_DIR}/phase6_mid360_acceptance"
+    DEPENDS
+      fastlio_mapping
+      phase6_mid360_core_oracle
+      phase6_mid360_output_observer
+    USES_TERMINAL
+  )
+  if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    foreach(FAST_LIO_PHASE6_RMW IN ITEMS
+        rmw_cyclonedds_cpp
+        rmw_fastrtps_cpp)
+      if(FAST_LIO_PHASE6_RMW STREQUAL "rmw_cyclonedds_cpp")
+        set(FAST_LIO_PHASE6_DOMAIN_ID 150)
+        set(FAST_LIO_PHASE6_RMW_LABEL cyclonedds)
+      else()
+        set(FAST_LIO_PHASE6_DOMAIN_ID 160)
+        set(FAST_LIO_PHASE6_RMW_LABEL fastrtps)
+      endif()
+      add_test(
+        NAME phase6_ros2_memory_envelope_${FAST_LIO_PHASE6_RMW_LABEL}
+        COMMAND
+          "${CMAKE_COMMAND}" -E env "PYTHONDONTWRITEBYTECODE=1"
+          "${Python3_EXECUTABLE}"
+          -B
+          "${CMAKE_CURRENT_SOURCE_DIR}/test/phase6_memory_envelope_test.py"
+          --node
+          "${CMAKE_INSTALL_PREFIX}/lib/${PROJECT_NAME}/fastlio_mapping"
+          --config
+          "${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/config/mid360.yaml"
+          --driver
+          "$<TARGET_FILE:phase6_ros2_memory_envelope_driver>"
+          --fault-process
+          "$<TARGET_FILE:phase6_ros2_map_capacity_fault_process>"
+          --monitor
+          "${FAST_LIO_REPOSITORY_ROOT}/test/monitor_process_memory.py"
+          --output-root
+          "${CMAKE_CURRENT_BINARY_DIR}/phase6_memory_${FAST_LIO_PHASE6_RMW_LABEL}"
+          --rmw "${FAST_LIO_PHASE6_RMW}"
+      )
+      set_tests_properties(
+        phase6_ros2_memory_envelope_${FAST_LIO_PHASE6_RMW_LABEL}
+        PROPERTIES
+        LABELS
+          "phase6;installed;memory;${FAST_LIO_PHASE6_RMW_LABEL}"
+        ENVIRONMENT
+          "ROS_DOMAIN_ID=${FAST_LIO_PHASE6_DOMAIN_ID};RMW_IMPLEMENTATION=${FAST_LIO_PHASE6_RMW}"
+        RUN_SERIAL TRUE
+        TIMEOUT 4800)
+    endforeach()
+  endif()
   ament_add_gtest(fast_lio_ros2_result_message_adapter_test
     test/result_message_adapter_test.cpp
   )

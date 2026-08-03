@@ -93,18 +93,26 @@ struct RuntimeOutputOptions {
   builtin_interfaces::msg::Time path_header_stamp;
 };
 
-/** Side-effect-free values and gates frozen for the current result. */
+/**
+ * Side-effect-free values and gates frozen for the current result.
+ *
+ * path, when non-null, is borrowed from RuntimeOutput and remains valid only
+ * until the next prepareResult(), resetSession(), or owner destruction.
+ * Callers may publish its value synchronously but must not retain the pointer.
+ */
 struct RuntimePreparedResult {
   std::uint16_t enabled_sink_mask = 0;
-  std::optional<nav_msgs::msg::Path> path;
+  const nav_msgs::msg::Path* path = nullptr;
 };
 
-/** Fixed copied counters used by tests, summaries, and later logging. */
+/** Fixed copied state used by tests, summaries, and later logging. */
 struct RuntimeOutputSnapshot {
   std::uint64_t process_retained_result_count = 0;
   std::uint64_t session_retained_result_count = 0;
   std::optional<std::uint64_t> last_delivery_sequence;
   std::size_t path_pose_count = 0;
+  std::size_t path_pose_capacity = 0;
+  std::size_t prepared_path_pose_capacity = 0;
   std::size_t pcd_segment_frame_count = 0;
   std::size_t pcd_segment_point_count = 0;
   std::uint64_t pcd_written_segment_count = 0;

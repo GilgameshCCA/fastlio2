@@ -74,7 +74,7 @@ def attach_phase(sample, marker):
 
 
 def write_summary(args, expected_starttime, samples, total_samples,
-                  missing_samples, exit_reason, error):
+                  missing_samples, observed_phases, exit_reason, error):
     """Atomically replace the bounded JSON summary after sampling stops."""
     period_seconds = args.sample_period_ms / 1000.0
     summary = {
@@ -90,6 +90,7 @@ def write_summary(args, expected_starttime, samples, total_samples,
         "total_samples": total_samples,
         "samples_dropped_from_summary": total_samples - len(samples),
         "missed_deadline_samples": missing_samples,
+        "driver_phases_observed": observed_phases,
         "summary_valid": total_samples <= MAX_SUMMARY_SAMPLES and error is None,
         "metrics": summarize_samples(
             samples, args.warmup_samples, period_seconds,
@@ -112,11 +113,14 @@ def sample_process(args, expected_starttime):
     exit_reason = "max_samples"
     error = None
     phase_reader = PhaseReader(args.phase_fifo) if args.phase_fifo else None
+    observed_phases = []
     next_deadline = time.monotonic()
     try:
         with args.samples_jsonl.open("w", encoding="utf-8") as output:
             while args.max_samples == 0 or total_samples < args.max_samples:
                 marker = phase_reader.poll() if phase_reader else None
+                if phase_reader:
+                    observed_phases = list(phase_reader.observed_phases)
                 try:
                     sample = read_process_sample(
                         args.proc_root, args.pid, expected_starttime)
@@ -146,7 +150,7 @@ def sample_process(args, expected_starttime):
         if phase_reader:
             phase_reader.close()
     write_summary(args, expected_starttime, samples, total_samples,
-                  missing_samples, exit_reason, error)
+                  missing_samples, observed_phases, exit_reason, error)
     return 0 if error is None else 3
 
 

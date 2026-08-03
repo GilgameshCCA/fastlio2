@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,7 @@ using fast_lio::core::MappingEngineTestAccess;
 using fast_lio::core::ImuPointCloud;
 using fast_lio::core::ScanToMap;
 using fast_lio::core::ScanToMapPointSnapshot;
+using fast_lio::core::kMaximumMappingSourcePoints;
 using fast_lio::core::mapping::Point;
 using fast_lio::core::mapping::PointVector;
 using fast_lio::test_support::MappingFixture;
@@ -495,6 +497,43 @@ void verifyCallableOwnership() {
       "IKFoM instance callables crossed owners");
 }
 
+// Requires every direct ScanToMap entry to preserve the source-point cap.
+void verifySourcePointCapacity() {
+  LocalMap map(0.5, 1000.0, 100.0);
+  ScanToMap matcher(map, true);
+  bool reserve_rejected = false;
+  try {
+    matcher.reserve(kMaximumMappingSourcePoints + 1U);
+  } catch (const std::invalid_argument&) {
+    reserve_rejected = true;
+  }
+  requireMappingFixture(
+      reserve_rejected,
+      "scan-to-map reserve accepted an oversized source domain");
+
+  ImuPointCloud oversized;
+  oversized.resize(kMaximumMappingSourcePoints + 1U);
+  bool downsample_rejected = false;
+  try {
+    matcher.downsample(oversized, 0.5);
+  } catch (const std::invalid_argument&) {
+    downsample_rejected = true;
+  }
+  requireMappingFixture(
+      downsample_rejected,
+      "scan-to-map downsample accepted an oversized source cloud");
+
+  bool fixture_rejected = false;
+  try {
+    matcher.setDownsampledPointsForTesting(oversized.points);
+  } catch (const std::invalid_argument&) {
+    fixture_rejected = true;
+  }
+  requireMappingFixture(
+      fixture_rejected,
+      "scan-to-map fixture accepted an oversized source cloud");
+}
+
 }  // namespace
 
 // Replays every measurement branch and verifies instance-safe IKFoM callables.
@@ -522,4 +561,5 @@ void verifyScanToMapContract() {
   replayMeasurementCase(
       fixture, "measurement_valid_extrinsic_off");
   verifyCallableOwnership();
+  verifySourcePointCapacity();
 }

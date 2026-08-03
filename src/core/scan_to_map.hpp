@@ -6,10 +6,12 @@
 #include "mapping_math.hpp"
 
 #include <Eigen/Core>
+#include <pcl/filters/voxel_grid.h>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace fast_lio {
@@ -20,14 +22,16 @@ namespace core {
  *
  * ScanToMap borrows one LocalMap for synchronous queries and insertion. It
  * owns downsampled/world/effective clouds, per-point neighbor/plane/residual
- * data, and the IKFoM callable target. The MappingEngine owner must call
- * beginFrame() before the filter callback and must serialize every method.
+ * data used by the IKFoM callable. The MappingEngine owner must call
+ * downsample() before the filter invokes evaluate() and serialize every method.
+ * reserve(), downsample(), and test fixture injection reject source counts
+ * above kMaximumMappingSourcePoints before allocating frame scratch.
  *
  * Example:
  *   ScanToMap matcher(map, true);
  *   matcher.reserve(80000);
  *   matcher.downsample(undistorted, 0.5);
- *   filter.init_dyn_share(..., matcher.callback(), ...);
+ *   matcher.evaluate(state, dynamic_measurement);
  *
  * This module must not publish, log, open files, own an EKF/IMU processor, or
  * retain ROS/coordinator types. Returned cloud references remain internal to
@@ -83,7 +87,7 @@ class ScanToMap {
   // Binds one local map and the fixed extrinsic-Jacobian mode.
   ScanToMap(LocalMap& local_map, bool estimate_extrinsics);
 
-  // Reserves every point-indexed frame container to one source-point cap.
+  // Reserves up to the fixed source cap or rejects an oversized request.
   void reserve(std::size_t maximum_source_points);
 
   // Applies the existing PCL voxel filter and resets current-frame counters.
@@ -145,8 +149,9 @@ class ScanToMap {
   mapping::PointVector normal_by_index_;
   mapping::PointVector effective_body_;
   mapping::PointVector effective_normals_;
-  std::vector<mapping::PointVector> neighbors_;
-  std::vector<std::vector<float>> squared_distances_;
+  pcl::VoxelGrid<mapping::Point> voxel_filter_;
+  ImuPointCloud::ConstPtr voxel_input_owner_;
+  std::vector<LocalMapNeighbors> neighbors_;
   std::vector<std::uint8_t> selected_;
   std::vector<std::uint8_t> plane_attempted_;
   std::vector<std::uint8_t> plane_accepted_;

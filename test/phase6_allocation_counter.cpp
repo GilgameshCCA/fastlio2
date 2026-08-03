@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdlib>
+#include <mutex>
 #include <new>
 #include <stdexcept>
 
@@ -14,12 +15,13 @@ std::atomic<std::uint64_t> allocation_count{0};
 std::atomic<std::uint64_t> unregistered_allocation_count{0};
 std::atomic<std::uint64_t> deallocation_count{0};
 std::atomic<std::uint64_t> allocated_byte_count{0};
+std::mutex generation_mutex;
 thread_local std::uint64_t registered_generation = 0;
 
 // Records one allocation only for a thread registered in the active generation.
 void recordAllocation(const std::size_t size) noexcept {
   const std::uint64_t active =
-      active_generation.load(std::memory_order_relaxed);
+      active_generation.load(std::memory_order_acquire);
   if (active == 0) {
     return;
   }
@@ -34,7 +36,7 @@ void recordAllocation(const std::size_t size) noexcept {
 // Records one deallocation only for a thread registered in the active generation.
 void recordDeallocation() noexcept {
   const std::uint64_t active =
-      active_generation.load(std::memory_order_relaxed);
+      active_generation.load(std::memory_order_acquire);
   if (active != 0 && registered_generation == active) {
     deallocation_count.fetch_add(1, std::memory_order_relaxed);
   }
@@ -80,9 +82,8 @@ namespace phase6_test {
 // Starts a unique active generation and registers this thread.
 ScopedAllocationCounter::ScopedAllocationCounter() {
   generation_ = next_generation.fetch_add(1, std::memory_order_relaxed);
-  std::uint64_t expected = 0;
-  if (!active_generation.compare_exchange_strong(
-          expected, generation_, std::memory_order_acq_rel)) {
+  const std::lock_guard<std::mutex> lock(generation_mutex);
+  if (active_generation.load(std::memory_order_acquire) != 0U) {
     throw std::logic_error("an allocation generation is already active");
   }
   allocation_count.store(0, std::memory_order_relaxed);
@@ -92,6 +93,7 @@ ScopedAllocationCounter::ScopedAllocationCounter() {
   registered_generation = generation_;
   registered_thread_count.store(1, std::memory_order_relaxed);
   active_ = true;
+  active_generation.store(generation_, std::memory_order_release);
 }
 
 // Stops an active generation before the test scope releases its fixtures.
@@ -106,7 +108,8 @@ std::uint64_t ScopedAllocationCounter::generation() const noexcept {
 
 // Registers the calling worker only while this exact generation is active.
 bool ScopedAllocationCounter::registerCurrentThread() const noexcept {
-  if (!active_ || active_generation.load(std::memory_order_acquire) != generation_) {
+  const std::lock_guard<std::mutex> lock(generation_mutex);
+  if (active_generation.load(std::memory_order_acquire) != generation_) {
     return false;
   }
   if (registered_generation != generation_) {
@@ -129,10 +132,11 @@ AllocationSnapshot ScopedAllocationCounter::snapshot() const noexcept {
 
 // Closes this scope once and returns its final immutable counts.
 AllocationSnapshot ScopedAllocationCounter::stop() noexcept {
+  const std::lock_guard<std::mutex> lock(generation_mutex);
   if (active_) {
-    std::uint64_t expected = generation_;
-    active_generation.compare_exchange_strong(
-        expected, 0, std::memory_order_acq_rel);
+    if (active_generation.load(std::memory_order_acquire) == generation_) {
+      active_generation.store(0U, std::memory_order_release);
+    }
     registered_generation = 0;
     active_ = false;
   }
@@ -190,6 +194,20 @@ void operator delete[](void* storage, std::size_t) noexcept {
   releaseStorage(storage);
 }
 
+// Releases failed-construction nonthrowing scalar storage.
+void operator delete(
+    void* storage,
+    const std::nothrow_t&) noexcept {
+  releaseStorage(storage);
+}
+
+// Releases failed-construction nonthrowing array storage.
+void operator delete[](
+    void* storage,
+    const std::nothrow_t&) noexcept {
+  releaseStorage(storage);
+}
+
 // Allocates aligned scalar storage through the test executable's counter.
 void* operator new(const std::size_t size, const std::align_val_t alignment) {
   return allocateAlignedStorage(size, static_cast<std::size_t>(alignment));
@@ -198,6 +216,30 @@ void* operator new(const std::size_t size, const std::align_val_t alignment) {
 // Allocates aligned array storage through the test executable's counter.
 void* operator new[](const std::size_t size, const std::align_val_t alignment) {
   return allocateAlignedStorage(size, static_cast<std::size_t>(alignment));
+}
+
+// Provides nonthrowing aligned scalar allocation with identical observation.
+void* operator new(
+    const std::size_t size,
+    const std::align_val_t alignment,
+    const std::nothrow_t&) noexcept {
+  try {
+    return allocateAlignedStorage(size, static_cast<std::size_t>(alignment));
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+// Provides nonthrowing aligned array allocation with identical observation.
+void* operator new[](
+    const std::size_t size,
+    const std::align_val_t alignment,
+    const std::nothrow_t&) noexcept {
+  try {
+    return allocateAlignedStorage(size, static_cast<std::size_t>(alignment));
+  } catch (...) {
+    return nullptr;
+  }
 }
 
 // Releases aligned scalar storage through the test executable's counter.
@@ -217,5 +259,21 @@ void operator delete(void* storage, std::size_t, std::align_val_t) noexcept {
 
 // Releases sized aligned array storage through the test counter.
 void operator delete[](void* storage, std::size_t, std::align_val_t) noexcept {
+  releaseStorage(storage);
+}
+
+// Releases failed-construction nonthrowing aligned scalar storage.
+void operator delete(
+    void* storage,
+    std::align_val_t,
+    const std::nothrow_t&) noexcept {
+  releaseStorage(storage);
+}
+
+// Releases failed-construction nonthrowing aligned array storage.
+void operator delete[](
+    void* storage,
+    std::align_val_t,
+    const std::nothrow_t&) noexcept {
   releaseStorage(storage);
 }

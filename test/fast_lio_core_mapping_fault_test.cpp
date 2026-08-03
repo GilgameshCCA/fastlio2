@@ -1,5 +1,6 @@
 #include "fast_lio_core_fault_test_support.hpp"
 #include "fast_lio_core_test_access.hpp"
+#include "mapping_engine.hpp"
 
 #include <chrono>
 #include <thread>
@@ -11,6 +12,14 @@ using namespace fast_lio::core::test;
 using namespace fast_lio::core::testing;
 
 constexpr auto kFaultTimeout = std::chrono::seconds(5);
+
+static_assert(static_cast<int>(MappingFaultReason::kNone) == 0);
+static_assert(static_cast<int>(MappingFaultReason::kInvalidInput) == 1);
+static_assert(static_cast<int>(MappingFaultReason::kImuProcessing) == 2);
+static_assert(static_cast<int>(MappingFaultReason::kPropagationProof) == 3);
+static_assert(static_cast<int>(MappingFaultReason::kSourcePointCapacity) == 4);
+static_assert(static_cast<int>(MappingFaultReason::kMapCommit) == 5);
+static_assert(static_cast<int>(MappingFaultReason::kMapCapacity) == 6);
 
 // Verifies one real MappingEngine preflight fault terminates exactly once.
 void verifyMappingPreflightFault() {
@@ -77,15 +86,17 @@ void verifyInternalInvariantFault() {
       core, events, TerminalFaultReason::kInternalInvariant);
 }
 
-// Feeds groups serially until the armed real late map-commit fault is reached.
-void verifyLateMapCommitFault() {
+// Feeds groups until one armed real late mapping fault reaches the core.
+void verifyLateMappingFault(
+    const WorkerFailurePoint failure,
+    const TerminalFaultReason expected_reason) {
   resetCoreTestHooks();
   EventRecorder events;
   FastLioCoreConfig config = makeValidCoreConfig();
   config.mapping.scan_voxel_leaf_size = 0.25;
   FastLioCore core(config);
   startAndAnchorFaultCore(core, events);
-  failNextWorkerAt(WorkerFailurePoint::kLateMapCommit);
+  failNextWorkerAt(failure);
 
   for (std::size_t index = 1;
        index <= 40 &&
@@ -101,12 +112,12 @@ void verifyLateMapCommitFault() {
            workerIdleWaitCount() == prior_idle_waits) {
       require(
           std::chrono::steady_clock::now() < deadline,
-          "late map-commit setup mapping timed out");
+          "late mapping-fault setup timed out");
       std::this_thread::yield();
     }
   }
   requireTerminalFault(
-      core, events, TerminalFaultReason::kMapCommit);
+      core, events, expected_reason);
 }
 
 }  // namespace
@@ -116,5 +127,10 @@ void verifyFastLioCoreMappingFaults() {
   verifyMappingPreflightFault();
   verifyMappingFaultWinsConcurrentDiscontinuity();
   verifyInternalInvariantFault();
-  verifyLateMapCommitFault();
+  verifyLateMappingFault(
+      WorkerFailurePoint::kLateMapCommit,
+      TerminalFaultReason::kMapCommit);
+  verifyLateMappingFault(
+      WorkerFailurePoint::kMapCapacity,
+      TerminalFaultReason::kMapCapacity);
 }

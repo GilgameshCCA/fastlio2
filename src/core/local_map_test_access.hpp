@@ -11,6 +11,7 @@ enum class LocalMapInsertFaultPoint {
   kNone,
   kAfterDownsampledAdd,
   kAfterDirectAdd,
+  kCapacityAfterDownsampledAdd,
 };
 
 /**
@@ -29,6 +30,9 @@ class LocalMapTestAccess {
   // Copies all current valid points without exposing the tree's PCL storage.
   static mapping::PointVector copyValidPoints(LocalMap& map);
 
+  // Reports whether the owned tree still has a selected or detached rebuild.
+  static bool rebuildActive(LocalMap& map);
+
   // Makes the next statistics call observe an unavailable valid-count sample.
   static void makeNextValidPointCountUnavailable(LocalMap& map);
 
@@ -37,6 +41,15 @@ class LocalMapTestAccess {
 
   // Fails once after the direct insertion bucket reaches ikd-Tree.
   static void failNextInsertAfterDirectAdd(LocalMap& map);
+
+  // Fails with map capacity after the first bucket has already mutated.
+  static void failNextInsertCapacityAfterDownsampledAdd(LocalMap& map);
+
+  // Fills the real fixed rebuild log without starting a rebuild.
+  static bool fillRebuildLog(LocalMap& map, std::size_t operation_count);
+
+  // Overflows the real fixed rebuild log and latches its capacity fault.
+  static void faultRebuildLog(LocalMap& map);
 };
 
 }  // namespace core

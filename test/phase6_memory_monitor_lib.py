@@ -31,7 +31,7 @@ def bounded_sample_buffer():
 
 
 def parse_proc_stat(text):
-    """Return utime, stime, and starttime from one Linux proc stat record."""
+    """Return state, CPU ticks, and starttime from one Linux proc stat record."""
     closing = text.rfind(")")
     if closing < 0:
         raise ValueError("proc stat has no closing command delimiter")
@@ -39,6 +39,7 @@ def parse_proc_stat(text):
     if len(fields) <= 19:
         raise ValueError("proc stat is shorter than field 22")
     return {
+        "state": fields[0],
         "utime_ticks": int(fields[11]),
         "stime_ticks": int(fields[12]),
         "starttime": int(fields[19]),
@@ -74,17 +75,32 @@ def read_smaps_rollup(path):
     return values["Pss"], values["Anonymous"], None, None
 
 
-def read_process_sample(proc_root, pid, expected_starttime):
-    """Read one identity-checked process sample without retaining proc handles."""
-    process_dir = Path(proc_root) / str(pid)
-    stat = parse_proc_stat((process_dir / "stat").read_text(encoding="utf-8"))
+def read_process_identity(process_dir, pid, expected_starttime):
+    """Read and validate one live PID identity from its proc stat record."""
+    stat = parse_proc_stat(
+        (process_dir / "stat").read_text(encoding="utf-8"))
     if stat["starttime"] != expected_starttime:
         raise ProcessIdentityError(
             f"pid {pid} starttime changed from {expected_starttime} "
             f"to {stat['starttime']}")
-    status = read_status(process_dir / "status")
+    if stat["state"] in {"Z", "X"}:
+        raise FileNotFoundError(
+            f"pid {pid} has exited with state {stat['state']}")
+    return stat
+
+
+def read_process_sample(proc_root, pid, expected_starttime):
+    """Read one identity-checked process sample without retaining proc handles."""
+    process_dir = Path(proc_root) / str(pid)
+    stat = read_process_identity(process_dir, pid, expected_starttime)
+    try:
+        status = read_status(process_dir / "status")
+    except (OSError, ValueError) as status_error:
+        read_process_identity(process_dir, pid, expected_starttime)
+        raise status_error
     pss, anonymous, pss_errno, pss_error = read_smaps_rollup(
         process_dir / "smaps_rollup")
+    read_process_identity(process_dir, pid, expected_starttime)
     return {
         "pid": pid,
         "starttime": stat["starttime"],
@@ -109,6 +125,7 @@ class PhaseReader:
         self._buffer = b""
         self._last_send_ns = None
         self._last_phase_index = None
+        self.observed_phases = []
         self.latest = None
 
     def close(self):
@@ -155,6 +172,8 @@ class PhaseReader:
             raise ValueError("phase send time is later than receive time")
         self._last_send_ns = send_ns
         self._last_phase_index = phase_index
+        if phase not in self.observed_phases:
+            self.observed_phases.append(phase)
         self.latest = {
             "driver_phase": phase,
             "phase_send_monotonic_ns": send_ns,

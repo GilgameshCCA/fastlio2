@@ -143,7 +143,9 @@ SinkOutcome ProductionOutputSink::consumeResultSink(
             runtime_output_->writeTiming(), 9U, false);
       case ResultSink::kFrameLog: {
         FrameLogCounters counters;
-        counters.core_outputs = core_.state().outputs;
+        const core::CoreState core_state = core_.state();
+        counters.core_outputs = core_state.outputs;
+        counters.map_memory = core_state.map_memory;
         counters.result_queue = channel_->resultSnapshot();
         counters.delivery_sequence = result.delivery_sequence;
         return loggerOutcome(logger_.consumeFrame(

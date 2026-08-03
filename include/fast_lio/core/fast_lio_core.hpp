@@ -1,6 +1,7 @@
 #ifndef FAST_LIO_CORE_FAST_LIO_CORE_HPP
 #define FAST_LIO_CORE_FAST_LIO_CORE_HPP
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -164,6 +165,44 @@ struct OutputCounters {
 };
 
 /**
+ * Read-only value snapshot of bounded map and rebuild-log ownership.
+ *
+ * Node fields count physical non-sentinel ikd-Tree nodes. live_nodes is the
+ * sum of published, rebuild-candidate, and detached-old nodes and never
+ * exceeds live_nodes_limit. Operation fields count occupied slots in the
+ * fixed rebuild log and never exceed rebuild_log_operations_limit.
+ *
+ * A Created or Stopped core returns all zeros. Running starts with configured
+ * limits and zero current counts, retains the committed session's last
+ * completed mapping snapshot during a candidate build, and switches values
+ * atomically with session commit. Terminal retains its final fault snapshot
+ * until stop(). state() copies this value under the core state lock; a mapping
+ * call in progress may therefore finish after the observed snapshot.
+ *
+ * This type owns no map node, pointer, allocator, lock, or mutable interface.
+ */
+struct MapMemoryStatistics {
+  // Current physical nodes reachable from the published map root.
+  std::size_t published_nodes = 0;
+  // Current physical nodes owned by an asynchronous rebuild candidate.
+  std::size_t rebuild_candidate_nodes = 0;
+  // Current detached old-tree nodes awaiting deletion.
+  std::size_t detached_old_pending_delete_nodes = 0;
+  // Sum of the three current non-sentinel physical node owners.
+  std::size_t live_nodes = 0;
+  // Largest live_nodes value observed by the current session.
+  std::size_t live_nodes_high_water = 0;
+  // Hard non-sentinel live-node limit, twice the configured published limit.
+  std::size_t live_nodes_limit = 0;
+  // Current occupied asynchronous rebuild-log operation slots.
+  std::size_t rebuild_log_operations = 0;
+  // Largest occupied rebuild-log operation count in the current session.
+  std::size_t rebuild_log_operations_high_water = 0;
+  // Fixed rebuild-log operation capacity.
+  std::size_t rebuild_log_operations_limit = 0;
+};
+
+/**
  * Small read-only value snapshot returned by FastLioCore::state().
  *
  * The snapshot never exposes queues, pending input, locks, a worker handle,
@@ -181,6 +220,8 @@ struct CoreState {
   std::optional<TerminalFaultReason> terminal_fault;
   // True after the control-event callback throws; no retry is attempted.
   bool event_delivery_failed = false;
+  // Current committed session's bounded map and rebuild-log ownership.
+  MapMemoryStatistics map_memory;
 };
 
 /**

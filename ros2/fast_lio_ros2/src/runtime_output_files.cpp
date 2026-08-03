@@ -1,60 +1,74 @@
 #include "runtime_output_internal.hpp"
 
+#include <algorithm>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
-#include <ios>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
+
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace fast_lio {
 namespace ros2 {
 namespace {
 
-/** Native checked std::ofstream owned by one serial RuntimeOutput. */
+/** Native unbuffered descriptor owned by one serial RuntimeOutput. */
 class NativeRuntimeFile final : public RuntimeFile {
  public:
-  // Opens one truncating text or binary stream.
+  // Opens one truncating text or binary file without per-file heap buffers.
   NativeRuntimeFile(
       const std::filesystem::path& path,
-      RuntimeFileMode mode)
-      : stream_(
-            path,
-            std::ios::out | std::ios::trunc |
-                (mode == RuntimeFileMode::kBinary
-                     ? std::ios::binary
-                     : std::ios::openmode{})) {}
+      RuntimeFileMode)
+      : descriptor_(::open(
+            path.c_str(),
+            O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
+            0666)) {}
 
-  // Returns whether construction opened a usable stream.
+  // Closes the owned descriptor without retrying an indeterminate close.
+  ~NativeRuntimeFile() override {
+    if (descriptor_ >= 0) {
+      ::close(descriptor_);
+    }
+  }
+
+  // Returns whether construction opened a usable descriptor.
   bool isOpen() const noexcept {
-    return stream_.is_open() && stream_.good();
+    return descriptor_ >= 0;
   }
 
-  // Writes exactly one byte range without throwing across the boundary.
+  // Writes one exact byte range while handling interruption and short writes.
   bool write(const void* data, std::size_t size) noexcept override {
-    try {
-      stream_.write(static_cast<const char*>(data),
-                    static_cast<std::streamsize>(size));
-      return stream_.good();
-    } catch (...) {
-      return false;
+    const auto* bytes = static_cast<const std::byte*>(data);
+    while (size != 0U) {
+      const std::size_t chunk = std::min(
+          size,
+          static_cast<std::size_t>(
+              std::numeric_limits<ssize_t>::max()));
+      const ssize_t written = ::write(descriptor_, bytes, chunk);
+      if (written < 0 && errno == EINTR) {
+        continue;
+      }
+      if (written <= 0) {
+        return false;
+      }
+      bytes += written;
+      size -= static_cast<std::size_t>(written);
     }
+    return true;
   }
 
-  // Flushes the stream and reports delayed write failures.
+  // Reports availability; descriptor writes have no user-space pending bytes.
   bool flush() noexcept override {
-    try {
-      stream_.flush();
-      return stream_.good();
-    } catch (...) {
-      return false;
-    }
+    return descriptor_ >= 0;
   }
 
  private:
-  std::ofstream stream_;
+  int descriptor_ = -1;
 };
 
 /** Production factory with no retries or implicit directory mutation. */
@@ -95,7 +109,7 @@ RuntimeOutputStatus writePreparedRow(
 
 }  // namespace
 
-// Returns the production truncating std::ofstream file boundary.
+// Returns the production truncating native-descriptor file boundary.
 std::shared_ptr<RuntimeFileFactory> makeNativeRuntimeFileFactory() {
   return std::make_shared<NativeRuntimeFileFactory>();
 }

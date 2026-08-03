@@ -111,9 +111,17 @@ enum class ConstructionLogFailure : std::uint8_t {
   kCoreStartFailed,
 };
 
-/** Core/channel cumulative observations sampled at the frame-log sink. */
+/**
+ * Core/channel cumulative observations sampled at the frame-log sink.
+ *
+ * The map_statistics record preserves its six logical-map integer values and
+ * uses metrics, in order, for published nodes, current live nodes, live-node
+ * high water/limit, and rebuild-log operation high water/limit. Consumers
+ * must not treat these copied values as a mutable map-management interface.
+ */
 struct FrameLogCounters {
   core::OutputCounters core_outputs;
+  core::MapMemoryStatistics map_memory;
   ResultQueueSnapshot result_queue;
   std::uint64_t delivery_sequence = 0;
 };

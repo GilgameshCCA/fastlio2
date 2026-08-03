@@ -107,6 +107,8 @@ enum class MappingFaultReason {
   kSourcePointCapacity,
   // A map mutation failed after measurement work but before success output.
   kMapCommit,
+  // A map or asynchronous rebuild-log transaction reached its fixed capacity.
+  kMapCapacity,
 };
 
 /**
@@ -222,6 +224,24 @@ struct MappingPointCloudView {
 };
 
 /**
+ * Source-only value snapshot of bounded map and rebuild-log ownership.
+ *
+ * Node fields count physical non-sentinel nodes. Operation fields count
+ * occupied fixed rebuild-log slots. The value owns no map storage or pointer.
+ */
+struct MappingMemoryStatistics {
+  std::size_t published_nodes = 0;
+  std::size_t rebuild_candidate_nodes = 0;
+  std::size_t detached_old_pending_delete_nodes = 0;
+  std::size_t live_nodes = 0;
+  std::size_t live_nodes_high_water = 0;
+  std::size_t live_nodes_limit = 0;
+  std::size_t rebuild_log_operations = 0;
+  std::size_t rebuild_log_operations_high_water = 0;
+  std::size_t rebuild_log_operations_limit = 0;
+};
+
+/**
  * Per-group values needed by compatibility checks and runtime statistics.
  */
 struct MappingStatistics {
@@ -244,6 +264,8 @@ struct MappingStatistics {
   // Points inserted and deleted during this group.
   std::size_t inserted_point_count = 0;
   std::size_t deleted_point_count = 0;
+  // Bounded physical map and rebuild-log ownership after this group.
+  MappingMemoryStatistics map_memory;
 };
 
 /**
@@ -382,6 +404,9 @@ class MappingEngine {
       const MeasurementGroup& measurement,
       double first_lidar_time_seconds,
       MappingOutputRequest output_request = {});
+
+  // Copies the current bounded map and rebuild-log ownership counters.
+  MappingMemoryStatistics memoryStatistics() const;
 
 #ifdef FAST_LIO_MAPPING_ENGINE_TESTING
   // Copies current state, map counts, and reusable capacities for observation.

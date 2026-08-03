@@ -3,6 +3,7 @@
 #include "fast_lio_config_validation.hpp"
 
 #include <new>
+#include <stdexcept>
 #include <utility>
 
 namespace fast_lio {
@@ -129,6 +130,7 @@ StartResult FastLioCore::Impl::start() {
   }
 
   std::unique_ptr<EstimationSession> candidate_session;
+  MapMemoryStatistics candidate_map_memory;
   try {
 #ifdef FAST_LIO_CORE_TESTING
     if (testing::consumeStartupFailure(
@@ -138,6 +140,8 @@ StartResult FastLioCore::Impl::start() {
 #endif
     candidate_session =
         std::make_unique<EstimationSession>(config_);
+    candidate_map_memory = publicMapMemoryStatistics(
+        candidate_session->mapMemoryStatistics());
   } catch (...) {
     candidate_pool.reset();
     return finishFailedStartup();
@@ -182,6 +186,7 @@ StartResult FastLioCore::Impl::start() {
       initial_event_hook_pending_ = true;
       state_.lifecycle = CoreLifecycle::kRunning;
       state_.session_id = 1;
+      state_.map_memory = candidate_map_memory;
       worker_gate_open_ = true;
       startup_active_ = false;
       worker_condition_.notify_all();
@@ -272,6 +277,7 @@ void FastLioCore::Impl::stop() noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
     join_in_progress_ = false;
     state_.lifecycle = CoreLifecycle::kStopped;
+    state_.map_memory = {};
     lifecycle_condition_.notify_all();
   }
 }
@@ -409,6 +415,23 @@ FastLioCore::Impl::resultPoolSnapshotForTest() const {
   }
   return testing::ResultPoolTestAccess::snapshot(
       *result_pool_);
+}
+
+// Serializes stop while rebuilding the idle committed test session.
+void FastLioCore::Impl::rebuildCurrentMapForTest(
+    const std::size_t point_count) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (state_.lifecycle != CoreLifecycle::kRunning ||
+      session_ == nullptr ||
+      session_transition_pending_.has_value() ||
+      session_transition_active_) {
+    throw std::runtime_error(
+        "test map rebuild requires one idle committed session");
+  }
+  session_->rebuildMapForTest(point_count);
+  const MapMemoryStatistics memory = publicMapMemoryStatistics(
+      session_->mapMemoryStatistics());
+  state_.map_memory = memory;
 }
 #endif
 
@@ -567,6 +590,13 @@ std::optional<testing::ResultPoolTestSnapshot>
 testing::FastLioCoreTestAccess::resultPoolSnapshot(
     const FastLioCore& core) {
   return core.impl_->resultPoolSnapshotForTest();
+}
+
+// Rebuilds the private test-session map without exposing its implementation.
+void testing::FastLioCoreTestAccess::rebuildCurrentMap(
+    FastLioCore& core,
+    const std::size_t point_count) {
+  core.impl_->rebuildCurrentMapForTest(point_count);
 }
 #endif
 

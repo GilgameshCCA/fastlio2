@@ -1,11 +1,13 @@
 #ifndef FAST_LIO_CORE_LOCAL_MAP_HPP
 #define FAST_LIO_CORE_LOCAL_MAP_HPP
 
+#include "fast_lio/core/fast_lio_config.hpp"
 #include "mapping_math.hpp"
 
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 namespace fast_lio {
@@ -17,8 +19,10 @@ namespace core {
  * LocalMap is synchronous and noncopyable. It accepts world-frame points,
  * exposes copied statistics and neighbor results, and keeps KD_TREE nodes,
  * public PCL storage, rebuild activity, deletion scratch, and insertion
- * scratch behind this boundary. The caller must serialize all operations and
- * must not retain assumptions about ikd-Tree node identity or storage.
+ * scratch behind this boundary. Mutation and statistics calls are serialized
+ * by the owner; concurrent nearest() calls are read-only and each caller owns
+ * its copied result. Callers must not retain assumptions about ikd-Tree node
+ * identity or storage.
  *
  * Example:
  *   LocalMap map(0.5, 1000.0, 300.0);
@@ -70,9 +74,32 @@ struct LocalMapUpdate {
 // Five-neighbor query value with legacy squared-distance semantics.
 struct LocalMapNeighbors {
   // Neighbors in the exact order returned by ikd-Tree.
-  mapping::PointVector points;
+  std::array<
+      mapping::Point,
+      static_cast<std::size_t>(mapping::kNearestNeighborCount)> points{};
   // Squared Euclidean distance corresponding to every returned point.
-  std::vector<float> squared_distances;
+  std::array<
+      float,
+      static_cast<std::size_t>(mapping::kNearestNeighborCount)>
+      squared_distances{};
+  // Logical prefix populated by the guarded query.
+  std::size_t size = 0;
+  // True when capacity fail-stop rejected this query before returning values.
+  bool capacity_rejected = false;
+
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+  // Preserves the pre-phase-six fixed-array call shape in legacy probes.
+  LocalMapNeighbors() = default;
+  // Treats the complete legacy fixed array as one five-neighbor prefix.
+  LocalMapNeighbors(const std::array<
+                    mapping::Point,
+                    static_cast<std::size_t>(
+                        mapping::kNearestNeighborCount)>& legacy_points)
+      : points(legacy_points), size(legacy_points.size()) {}
+#endif
+
+  // Reports whether the logical neighbor prefix is empty.
+  bool empty() const noexcept { return size == 0; }
 };
 
 // Copied counts from one incremental map insertion.
@@ -105,13 +132,47 @@ struct LocalMapStatistics {
   bool valid_point_count_is_fresh = false;
   // Reusable component-owned scratch capacities.
   std::size_t deletion_box_capacity = 0;
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+  // Capacity retained only for the pre-phase-six long-run compatibility probe.
   std::size_t removed_point_capacity = 0;
+#endif
   std::size_t downsampled_insert_capacity = 0;
   std::size_t direct_insert_capacity = 0;
+  // Current and retained capacities of the two ikd rebuild point copies.
+  std::size_t synchronous_rebuild_storage_points = 0;
   std::size_t tree_flatten_capacity = 0;
+  std::size_t asynchronous_rebuild_storage_points = 0;
+  std::size_t asynchronous_tree_flatten_capacity = 0;
+  // Current and retained capacity of one ikd voxel-search scratch value.
+  std::size_t downsample_search_points = 0;
+  std::size_t downsample_search_capacity = 0;
+  // Physical-node ownership counts; the synthetic root sentinel is excluded.
+  std::size_t published_nodes = 0;
+  std::size_t rebuild_candidate_nodes = 0;
+  std::size_t detached_old_pending_delete_nodes = 0;
+  std::size_t live_nodes = 0;
+  std::size_t live_nodes_high_water = 0;
+  std::size_t live_nodes_limit = 0;
+  std::size_t deleted_point_cache = 0;
+  std::size_t deleted_point_cache_high_water = 0;
+  std::size_t deleted_point_cache_limit = 0;
+  // Current, lifetime high-water, and fixed asynchronous rebuild-log counts.
+  std::size_t rebuild_log_operations = 0;
+  std::size_t rebuild_log_operations_high_water = 0;
+  std::size_t rebuild_log_operations_limit = 0;
+  // False after a latched capacity fault, including partial replay logging.
+  bool usable = true;
 };
 
 class LocalMapTestAccess;
+
+// Closed capacity signal used only across the LocalMap/MappingEngine boundary.
+class LocalMapCapacityError : public std::runtime_error {
+ public:
+  // Preserves one stable stage diagnostic without exposing ikd internals.
+  explicit LocalMapCapacityError(const char* message)
+      : std::runtime_error(message) {}
+};
 
 // Owns one local map and every mutable ikd-Tree detail.
 class LocalMap {
@@ -120,7 +181,9 @@ class LocalMap {
   LocalMap(
       double map_voxel_leaf_size,
       double local_map_cube_length,
-      double detection_range);
+      double detection_range,
+      std::size_t maximum_published_nodes =
+          kDefaultMaximumPublishedMapNodes);
   // Stops ikd-Tree rebuild work before releasing all tree and scratch memory.
   ~LocalMap();
 
@@ -140,22 +203,27 @@ class LocalMap {
   // Returns up to five ordered neighbors and their squared distances.
   LocalMapNeighbors nearest(const mapping::Point& world_point);
 
+  // Throws the closed capacity signal after parallel query workers rejoin.
+  void throwIfCapacityFaulted() const;
+
   // Reserves the two per-frame insertion buckets without changing map state.
   void reserveFrameScratch(std::size_t maximum_world_points);
 
-  // Reserves removed-point collection for one bounded map distribution.
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+  // Prewarms only the legacy test probe's detached compatibility storage.
   void reserveMapScratch(std::size_t maximum_removed_points);
+#endif
 
   /**
    * Applies the existing voxel-center incremental insertion policy.
    *
-   * world_points and neighbors must have identical sizes. Existing-neighbor
-   * eligibility and the EKF initialization gate are supplied by the caller;
-   * this method does not mutate either input or any filter state.
+   * neighbors must contain at least one entry per world point. Existing-
+   * neighbor eligibility and the EKF initialization gate are supplied by the
+   * caller; this method does not mutate either input or any filter state.
    */
   LocalMapInsertion insert(
       const mapping::PointVector& world_points,
-      const std::vector<mapping::PointVector>& neighbors,
+      const std::vector<LocalMapNeighbors>& neighbors,
       bool ekf_initialized);
 
   // Copies current counts, cube bounds, and reusable capacities.

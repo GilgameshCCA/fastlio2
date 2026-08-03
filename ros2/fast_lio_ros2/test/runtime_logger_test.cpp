@@ -197,6 +197,12 @@ TEST(RuntimeLoggerTest, MapsFrameCountersStatisticsAndSessionGates) {
   counters.result_queue.capacity_reached_session_count = 1U;
   counters.result_queue.dropped_oldest_count = 1U;
   counters.delivery_sequence = 7U;
+  counters.map_memory.published_nodes = 101U;
+  counters.map_memory.live_nodes = 102U;
+  counters.map_memory.live_nodes_high_water = 103U;
+  counters.map_memory.live_nodes_limit = 104U;
+  counters.map_memory.rebuild_log_operations_high_water = 105U;
+  counters.map_memory.rebuild_log_operations_limit = 106U;
   const RuntimeLogger::TimePoint start{};
   ASSERT_TRUE(logger.consumeFrame(result, counters, start));
   ASSERT_EQ(sink.attemptCount(), 7U);
@@ -210,6 +216,12 @@ TEST(RuntimeLoggerTest, MapsFrameCountersStatisticsAndSessionGates) {
   EXPECT_EQ(reasonAt(sink, 6U), RuntimeLogReason::kMapStatistics);
   EXPECT_EQ(sink.attempt(6U).values[3], 6U);
   EXPECT_EQ(sink.attempt(6U).values[5], 7U);
+  EXPECT_DOUBLE_EQ(sink.attempt(6U).metrics[0], 101.0);
+  EXPECT_DOUBLE_EQ(sink.attempt(6U).metrics[1], 102.0);
+  EXPECT_DOUBLE_EQ(sink.attempt(6U).metrics[2], 103.0);
+  EXPECT_DOUBLE_EQ(sink.attempt(6U).metrics[3], 104.0);
+  EXPECT_DOUBLE_EQ(sink.attempt(6U).metrics[4], 105.0);
+  EXPECT_DOUBLE_EQ(sink.attempt(6U).metrics[5], 106.0);
 
   ++counters.core_outputs.pool_exhausted_frame_results;
   ++counters.result_queue.dropped_oldest_count;

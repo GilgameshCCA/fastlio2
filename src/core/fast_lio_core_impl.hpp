@@ -21,6 +21,25 @@
 namespace fast_lio {
 namespace core {
 
+// Converts source-only mapping counters into the installed read-only value.
+inline MapMemoryStatistics publicMapMemoryStatistics(
+    const MappingMemoryStatistics& source) noexcept {
+  MapMemoryStatistics result;
+  result.published_nodes = source.published_nodes;
+  result.rebuild_candidate_nodes = source.rebuild_candidate_nodes;
+  result.detached_old_pending_delete_nodes =
+      source.detached_old_pending_delete_nodes;
+  result.live_nodes = source.live_nodes;
+  result.live_nodes_high_water = source.live_nodes_high_water;
+  result.live_nodes_limit = source.live_nodes_limit;
+  result.rebuild_log_operations = source.rebuild_log_operations;
+  result.rebuild_log_operations_high_water =
+      source.rebuild_log_operations_high_water;
+  result.rebuild_log_operations_limit =
+      source.rebuild_log_operations_limit;
+  return result;
+}
+
 /**
  * Hidden single-owner runtime implementation shared by its two source units.
  *
@@ -77,6 +96,9 @@ class FastLioCore::Impl {
   // Copies committed fixed-pool observations for tests.
   std::optional<testing::ResultPoolTestSnapshot>
   resultPoolSnapshotForTest() const;
+
+  // Rebuilds the committed map only while a test guarantees an idle worker.
+  void rebuildCurrentMapForTest(std::size_t point_count);
 #endif
 
  private:

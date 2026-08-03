@@ -23,23 +23,27 @@ namespace detail {
 std::array<double, 3> eulerDegrees(
     const std::array<double, 4>& quaternion);
 
-// Formats one pre/post state row in the frozen legacy field order.
-std::string formatStateRow(
+// Formats one pre/post state row into a caller-owned reusable buffer.
+void formatStateRow(
     double relative_time_seconds,
     const core::StateSnapshot& state,
     const std::array<double, 3>& body_euler,
-    std::optional<std::size_t> point_count);
+    std::optional<std::size_t> point_count,
+    std::string& output);
 
-// Formats one SO3 position/state row without retaining history.
-std::string formatPositionRow(
+// Formats one SO3 position/state row into a caller-owned reusable buffer.
+void formatPositionRow(
     double relative_time_seconds,
-    const core::StateSnapshot& state);
+    const core::StateSnapshot& state,
+    std::string& output);
 
 // Returns the exact streaming timing CSV header.
 std::string timingHeader();
 
-// Formats one timing CSV value row in frozen column order.
-std::string formatTimingRow(const core::FrameResult& result);
+// Formats one timing CSV value row into a caller-owned reusable buffer.
+void formatTimingRow(
+    const core::FrameResult& result,
+    std::string& output);
 
 }  // namespace detail
 
@@ -82,7 +86,9 @@ class RuntimeOutput::Impl {
   bool timing_written = false;
 
   nav_msgs::msg::Path path;
+  nav_msgs::msg::Path prepared_path;
   std::vector<core::PointCloudView::Point> pcd_points;
+  std::string pcd_header;
   std::size_t pcd_frames = 0;
   std::uint64_t pcd_segment_index = 1;
   std::uint64_t pcd_written_segments = 0;

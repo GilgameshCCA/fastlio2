@@ -27,6 +27,18 @@ class MappingEngineTestAccess {
   static void failNextMapCommitAfterDirectAdd(
       MappingEngine& engine);
 
+  // Fails once with capacity after the downsampled bucket mutates the tree.
+  static void failNextMapCapacityAfterDownsampledAdd(
+      MappingEngine& engine);
+
+  // Latches the real fixed logger fault before the next process result.
+  static void faultMapCapacity(MappingEngine& engine);
+
+  // Rebuilds the private map from a deterministic distinct-point count.
+  static void rebuildMapWithDistinctPoints(
+      MappingEngine& engine,
+      std::size_t point_count);
+
   // Copies one supplied IKFoM state through the production result conversion.
   static MappingStateSnapshot snapshotState(const state_ikfom& state);
 

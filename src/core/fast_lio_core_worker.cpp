@@ -25,6 +25,8 @@ TerminalFaultReason terminalReason(MappingFaultReason reason) noexcept {
       return TerminalFaultReason::kPropagationProof;
     case MappingFaultReason::kSourcePointCapacity:
       return TerminalFaultReason::kSourcePointCapacity;
+    case MappingFaultReason::kMapCapacity:
+      return TerminalFaultReason::kMapCapacity;
     case MappingFaultReason::kMapCommit:
       return TerminalFaultReason::kMapCommit;
     case MappingFaultReason::kNone:
@@ -177,6 +179,7 @@ bool FastLioCore::Impl::processPendingSessionTransition(
 #endif
 
   std::unique_ptr<EstimationSession> candidate;
+  MapMemoryStatistics candidate_map_memory;
   try {
 #ifdef FAST_LIO_CORE_TESTING
     if (testing::consumeStartupFailure(
@@ -187,6 +190,8 @@ bool FastLioCore::Impl::processPendingSessionTransition(
 #endif
     candidate = std::make_unique<EstimationSession>(
         config_, std::move(transition.bootstrap));
+    candidate_map_memory = publicMapMemoryStatistics(
+        candidate->mapMemoryStatistics());
   } catch (...) {
     lock.lock();
     session_transition_active_ = false;
@@ -212,6 +217,7 @@ bool FastLioCore::Impl::processPendingSessionTransition(
       std::move(session_);
   session_ = std::move(candidate);
   state_.session_id = new_session_id;
+  state_.map_memory = candidate_map_memory;
   session_transition_active_ = false;
   if (transition.increments_session_id) {
     const bool interruption_queued =
@@ -230,6 +236,12 @@ bool FastLioCore::Impl::processPendingSessionTransition(
     }
   }
   lock.unlock();
+#ifdef FAST_LIO_CORE_TESTING
+  testing::enterLifecycleBlock(
+      testing::LifecycleBlockPoint::
+          kSessionReplacementCommittedBeforeOldRelease);
+  testing::beginOldSessionReleaseMeasurement();
+#endif
   old_session.reset();
 
 #ifdef FAST_LIO_CORE_TESTING
@@ -426,6 +438,15 @@ bool FastLioCore::Impl::processReadyMeasurement(
 #endif
     }
     if (testing::consumeWorkerFailure(
+            testing::WorkerFailurePoint::kMapCapacity)) {
+#ifdef FAST_LIO_MAPPING_ENGINE_TESTING
+      session_->failNextMapCapacityForTest();
+#else
+      throw std::logic_error(
+          "map-capacity fault requires testable mapping");
+#endif
+    }
+    if (testing::consumeWorkerFailure(
             testing::WorkerFailurePoint::
                 kInternalInvariant)) {
       throw std::logic_error(
@@ -451,6 +472,8 @@ bool FastLioCore::Impl::processReadyMeasurement(
     lock.unlock();
     return false;
   }
+  state_.map_memory = publicMapMemoryStatistics(
+      mapping_result.statistics.map_memory);
   if (mapping_result.status ==
       MappingProcessStatus::kFault) {
     latchTerminalLocked(

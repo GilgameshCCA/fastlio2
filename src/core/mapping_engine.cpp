@@ -58,7 +58,7 @@ bool rotationIsValid(const std::array<double, 9>& values) {
 
 namespace detail {
 
-// Rejects invalid mapping numeric values or extrinsic rotation.
+// Rejects invalid mapping scalars, node limits, or extrinsic rotation.
 void validateMappingConfig(const MappingConfig& config) {
   const std::array<double, 9> scalars{
       config.scan_voxel_leaf_size,
@@ -81,7 +81,11 @@ void validateMappingConfig(const MappingConfig& config) {
       config.gyroscope_covariance < 0.0 ||
       config.accelerometer_covariance < 0.0 ||
       config.gyroscope_bias_covariance < 0.0 ||
-      config.accelerometer_bias_covariance < 0.0) {
+      config.accelerometer_bias_covariance < 0.0 ||
+      config.maximum_published_map_nodes <
+          kMinimumPublishedMapNodes ||
+      config.maximum_published_map_nodes >
+          kMaximumPublishedMapNodes) {
     throw std::invalid_argument("invalid mapping configuration");
   }
 }
@@ -310,13 +314,60 @@ MappingFaultReason preflightFault(
   return MappingFaultReason::kNone;
 }
 
-// Copies current local-map counts into one per-group result.
+// Converts one internal map snapshot into its source-only memory value.
+MappingMemoryStatistics mapMemoryStatistics(
+    const LocalMapStatistics& map) {
+  MappingMemoryStatistics statistics;
+  statistics.published_nodes = map.published_nodes;
+  statistics.rebuild_candidate_nodes = map.rebuild_candidate_nodes;
+  statistics.detached_old_pending_delete_nodes =
+      map.detached_old_pending_delete_nodes;
+  statistics.live_nodes = map.live_nodes;
+  statistics.live_nodes_high_water = map.live_nodes_high_water;
+  statistics.live_nodes_limit = map.live_nodes_limit;
+  statistics.rebuild_log_operations = map.rebuild_log_operations;
+  statistics.rebuild_log_operations_high_water =
+      map.rebuild_log_operations_high_water;
+  statistics.rebuild_log_operations_limit =
+      map.rebuild_log_operations_limit;
+  return statistics;
+}
+
+// Copies bounded physical map and rebuild-log ownership into a value snapshot.
+MappingMemoryStatistics captureMapMemoryStatistics(
+    LocalMap& local_map) {
+  return mapMemoryStatistics(local_map.statistics());
+}
+
+// Copies one coherent local-map sample into per-group public statistics.
 void captureMapStatistics(
-    LocalMap& local_map,
+    const LocalMapStatistics& map,
     MappingStatistics& statistics) {
-  const LocalMapStatistics map = local_map.statistics();
   statistics.map_total_point_count = map.total_point_count;
   statistics.map_valid_point_count = map.valid_point_count;
+  statistics.map_memory = mapMemoryStatistics(map);
+}
+
+// Finalizes one result and converts any observed map fail-stop before output.
+MappingResult withMapStatistics(
+    LocalMap& local_map,
+    MappingResult result) {
+  const LocalMapStatistics map = local_map.statistics();
+  if (!map.usable && result.fault != MappingFaultReason::kMapCapacity) {
+    const std::optional<MappingPropagationProof> propagation =
+        result.propagation;
+    const std::size_t callback_count =
+        result.statistics.measurement_callback_count;
+    const std::size_t no_effective_count =
+        result.statistics.no_effective_point_diagnostic_count;
+    result = faultResult(MappingFaultReason::kMapCapacity);
+    result.propagation = propagation;
+    result.statistics.measurement_callback_count = callback_count;
+    result.statistics.no_effective_point_diagnostic_count =
+        no_effective_count;
+  }
+  captureMapStatistics(map, result.statistics);
+  return result;
 }
 
 // Returns the current LiDAR origin in world coordinates.
@@ -344,7 +395,8 @@ class MappingEngine::Impl {
         local_map(
             config.map_voxel_leaf_size,
             config.local_map_cube_length,
-            config.detection_range),
+            config.detection_range,
+            config.maximum_published_map_nodes),
         scan_to_map(
             local_map,
             config.estimate_extrinsics) {
@@ -388,10 +440,6 @@ class MappingEngine::Impl {
     imu_processor.setAccelerometerBiasCovariance(
         Eigen::Vector3d::Constant(
             config.accelerometer_bias_covariance));
-    local_map.reserveFrameScratch(
-        kMaximumMappingSourcePoints);
-    local_map.reserveMapScratch(
-        kMaximumMappingSourcePoints);
     scan_to_map.reserve(kMaximumMappingSourcePoints);
     undistorted.points.reserve(kMaximumMappingSourcePoints);
     undistorted_world.points.reserve(
@@ -421,6 +469,11 @@ MappingEngine::MappingEngine(MappingConfig config)
 // Destroys hidden owners in their declared dependency order.
 MappingEngine::~MappingEngine() = default;
 
+// Copies the current bounded map and rebuild-log ownership counters.
+MappingMemoryStatistics MappingEngine::memoryStatistics() const {
+  return captureMapMemoryStatistics(impl_->local_map);
+}
+
 // Processes exactly one group through the owned initialization/mapping state.
 MappingResult MappingEngine::process(
     const MeasurementGroup& measurement,
@@ -433,7 +486,8 @@ MappingResult MappingEngine::process(
           first_lidar_time_seconds,
           output_request);
   if (preflight != MappingFaultReason::kNone) {
-    return faultResult(preflight);
+    return withMapStatistics(
+        impl_->local_map, faultResult(preflight));
   }
 
   const ImuProcessResult imu_result =
@@ -442,19 +496,24 @@ MappingResult MappingEngine::process(
           impl_->filter,
           impl_->undistorted);
   if (imu_result.status == ImuProcessStatus::kFault) {
-    return faultResult(MappingFaultReason::kImuProcessing);
+    return withMapStatistics(
+        impl_->local_map,
+        faultResult(MappingFaultReason::kImuProcessing));
   }
   if (imu_result.status == ImuProcessStatus::kInitializing) {
     MappingResult result =
         nonfaultResult(MappingProcessStatus::kInitializing);
     result.initialization_completed =
         imu_result.initialization_completed;
-    return result;
+    return withMapStatistics(
+        impl_->local_map, std::move(result));
   }
   if (!imu_result.processed_end_time_seconds.has_value() ||
       *imu_result.processed_end_time_seconds !=
           measurement.lidar_end_time_seconds) {
-    return faultResult(MappingFaultReason::kPropagationProof);
+    return withMapStatistics(
+        impl_->local_map,
+        faultResult(MappingFaultReason::kPropagationProof));
   }
 
   const MappingPropagationProof proof{
@@ -466,13 +525,22 @@ MappingResult MappingEngine::process(
     MappingResult result =
         nonfaultResult(MappingProcessStatus::kEmptyScan);
     result.propagation = proof;
-    return result;
+    return withMapStatistics(
+        impl_->local_map, std::move(result));
   }
 
   const state_ikfom propagated_state = impl_->filter.get_x();
-  const LocalMapUpdate map_update =
-      impl_->local_map.updateFieldOfView(
-          lidarWorldPosition(propagated_state));
+  LocalMapUpdate map_update;
+  try {
+    map_update = impl_->local_map.updateFieldOfView(
+        lidarWorldPosition(propagated_state));
+  } catch (const LocalMapCapacityError&) {
+    MappingResult fault =
+        faultResult(MappingFaultReason::kMapCapacity);
+    fault.propagation = proof;
+    return withMapStatistics(
+        impl_->local_map, std::move(fault));
+  }
   impl_->scan_to_map.downsample(
       impl_->undistorted,
       impl_->config.scan_voxel_leaf_size);
@@ -496,17 +564,25 @@ MappingResult MappingEngine::process(
     const ImuPointCloud& world =
         impl_->scan_to_map.transformDownsampledToWorld(
             propagated_state);
-    const LocalMapInitializationStatus initialized =
-        impl_->local_map.initialize(world.points);
+    LocalMapInitializationStatus initialized;
+    try {
+      initialized = impl_->local_map.initialize(world.points);
+    } catch (const LocalMapCapacityError&) {
+      MappingResult fault =
+          faultResult(MappingFaultReason::kMapCapacity);
+      fault.propagation = proof;
+      return withMapStatistics(
+          impl_->local_map, std::move(fault));
+    }
     const MappingProcessStatus status =
         initialized == LocalMapInitializationStatus::kInitialized
             ? MappingProcessStatus::kMapInitialized
             : MappingProcessStatus::kMapInitializationDeferred;
     MappingResult result = nonfaultResult(status);
     result.propagation = proof;
-    captureMapStatistics(impl_->local_map, statistics);
     result.statistics = statistics;
-    return result;
+    return withMapStatistics(
+        impl_->local_map, std::move(result));
   }
 
   if (impl_->scan_to_map.downsampledBody().size() <
@@ -515,9 +591,9 @@ MappingResult MappingEngine::process(
     MappingResult result =
         nonfaultResult(MappingProcessStatus::kTooFewPoints);
     result.propagation = proof;
-    captureMapStatistics(impl_->local_map, statistics);
     result.statistics = statistics;
-    return result;
+    return withMapStatistics(
+        impl_->local_map, std::move(result));
   }
 
   MappingResult result =
@@ -527,9 +603,17 @@ MappingResult MappingEngine::process(
 
   double solve_time_seconds = 0.0;
   const double update_started = omp_get_wtime();
-  impl_->filter.update_iterated_dyn_share_modified(
-      mapping::kLaserPointCovariance,
-      solve_time_seconds);
+  try {
+    impl_->filter.update_iterated_dyn_share_modified(
+        mapping::kLaserPointCovariance,
+        solve_time_seconds);
+  } catch (const LocalMapCapacityError&) {
+    MappingResult fault =
+        faultResult(MappingFaultReason::kMapCapacity);
+    fault.propagation = proof;
+    return withMapStatistics(
+        impl_->local_map, std::move(fault));
+  }
   const double update_finished = omp_get_wtime();
   result.post_update_state = stateSnapshot(impl_->filter);
   result.current_odometry_covariance =
@@ -550,6 +634,18 @@ MappingResult MappingEngine::process(
         inserted.insertedPointCount();
     result.timings.map_incremental_seconds =
         inserted.insertion_duration_seconds;
+  } catch (const LocalMapCapacityError&) {
+    MappingResult fault =
+        faultResult(MappingFaultReason::kMapCapacity);
+    fault.propagation = proof;
+    const ScanToMapStatistics matcher =
+        impl_->scan_to_map.statistics();
+    fault.statistics.measurement_callback_count =
+        matcher.callback_count;
+    fault.statistics.no_effective_point_diagnostic_count =
+        matcher.no_effective_point_diagnostic_count;
+    return withMapStatistics(
+        impl_->local_map, std::move(fault));
   } catch (const std::exception&) {
     MappingResult fault =
         faultResult(MappingFaultReason::kMapCommit);
@@ -560,7 +656,8 @@ MappingResult MappingEngine::process(
         matcher.callback_count;
     fault.statistics.no_effective_point_diagnostic_count =
         matcher.no_effective_point_diagnostic_count;
-    return fault;
+    return withMapStatistics(
+        impl_->local_map, std::move(fault));
   }
   const double map_commit_finished = omp_get_wtime();
 
@@ -595,8 +692,6 @@ MappingResult MappingEngine::process(
       matcher.callback_count;
   statistics.no_effective_point_diagnostic_count =
       matcher.no_effective_point_diagnostic_count;
-  captureMapStatistics(impl_->local_map, statistics);
-
   result.undistorted_lidar = cloudView(impl_->undistorted);
   result.downsampled_lidar =
       cloudView(impl_->scan_to_map.downsampledBody());
@@ -630,7 +725,8 @@ MappingResult MappingEngine::process(
       map_update.deletion_duration_seconds;
   result.timings.total_seconds =
       map_commit_finished - processing_started;
-  return result;
+  return withMapStatistics(
+      impl_->local_map, std::move(result));
 }
 
 #ifdef FAST_LIO_MAPPING_ENGINE_TESTING
@@ -646,6 +742,37 @@ void MappingEngineTestAccess::failNextMapCommitAfterDirectAdd(
     MappingEngine& engine) {
   LocalMapTestAccess::failNextInsertAfterDirectAdd(
       engine.impl_->local_map);
+}
+
+// Arms one capacity fail-stop after the downsampled map bucket mutates.
+void MappingEngineTestAccess::failNextMapCapacityAfterDownsampledAdd(
+    MappingEngine& engine) {
+  LocalMapTestAccess::failNextInsertCapacityAfterDownsampledAdd(
+      engine.impl_->local_map);
+}
+
+// Latches a real asynchronous-style map fault before result finalization.
+void MappingEngineTestAccess::faultMapCapacity(
+    MappingEngine& engine) {
+  LocalMapTestAccess::faultRebuildLog(engine.impl_->local_map);
+}
+
+// Builds a physical-node fixture without exposing LocalMap or point storage.
+void MappingEngineTestAccess::rebuildMapWithDistinctPoints(
+    MappingEngine& engine,
+    const std::size_t point_count) {
+  mapping::PointVector points;
+  points.reserve(point_count);
+  for (std::size_t index = 0; index < point_count; ++index) {
+    mapping::Point point;
+    point.x = static_cast<float>(index);
+    point.y = static_cast<float>(index % 17U) * 0.01F;
+    point.z = static_cast<float>(index % 29U) * 0.01F;
+    points.push_back(point);
+  }
+  LocalMapTestAccess::rebuildUnchecked(
+      engine.impl_->local_map,
+      points);
 }
 
 // Reuses the production state copier for exact output-field fixtures.

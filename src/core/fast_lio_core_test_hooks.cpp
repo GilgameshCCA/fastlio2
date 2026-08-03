@@ -1,5 +1,6 @@
 #include "fast_lio_core_test_hooks.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -27,6 +28,8 @@ struct CoreTestHooks {
   bool block_entered = false;
   bool block_released = false;
   std::uint64_t idle_wait_count = 0;
+  bool old_session_release_pending = false;
+  std::chrono::steady_clock::time_point old_session_release_started;
   CoreWorkerTestSnapshot worker;
 };
 
@@ -128,6 +131,45 @@ void recordWorkerObservation(
   hooks.condition.notify_all();
 }
 
+// Accounts one owner as soon as its lifetime probe has been constructed.
+void recordSessionOwnerConstructed() {
+  std::lock_guard<std::mutex> lock(hooks.mutex);
+  ++hooks.worker.session_owners_constructed;
+  ++hooks.worker.live_session_owners;
+  hooks.worker.maximum_session_owners = std::max(
+      hooks.worker.maximum_session_owners,
+      hooks.worker.live_session_owners);
+  hooks.condition.notify_all();
+}
+
+// Accounts final release after every later-declared session member is gone.
+void recordSessionOwnerDestroyed() {
+  const auto released = std::chrono::steady_clock::now();
+  std::lock_guard<std::mutex> lock(hooks.mutex);
+  ++hooks.worker.session_owners_destroyed;
+  if (hooks.worker.live_session_owners > 0U) {
+    --hooks.worker.live_session_owners;
+  }
+  if (hooks.old_session_release_pending) {
+    const auto duration = std::chrono::duration_cast<
+        std::chrono::microseconds>(
+        released - hooks.old_session_release_started);
+    hooks.worker.maximum_old_session_release_microseconds = std::max(
+        hooks.worker.maximum_old_session_release_microseconds,
+        static_cast<std::uint64_t>(duration.count()));
+    hooks.old_session_release_pending = false;
+  }
+  hooks.condition.notify_all();
+}
+
+// Captures the instant immediately before the worker resets its old owner.
+void beginOldSessionReleaseMeasurement() {
+  std::lock_guard<std::mutex> lock(hooks.mutex);
+  hooks.old_session_release_pending = true;
+  hooks.old_session_release_started =
+      std::chrono::steady_clock::now();
+}
+
 // Clears every pending failure, block, and observation in the testable core.
 void resetCoreTestHooks() {
   std::lock_guard<std::mutex> lock(hooks.mutex);
@@ -137,6 +179,7 @@ void resetCoreTestHooks() {
   hooks.block_entered = false;
   hooks.block_released = false;
   hooks.idle_wait_count = 0;
+  hooks.old_session_release_pending = false;
   hooks.worker = {};
 }
 

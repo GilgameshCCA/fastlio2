@@ -3,11 +3,26 @@
 #ifdef FAST_LIO_MAPPING_ENGINE_TESTING
 #include "mapping_engine_test_access.hpp"
 #endif
+#ifdef FAST_LIO_CORE_TESTING
+#include "fast_lio_core_test_hooks.hpp"
+#endif
 
 #include <utility>
 
 namespace fast_lio {
 namespace core {
+
+#ifdef FAST_LIO_CORE_TESTING
+// Starts one source-tree-only session-owner lifetime interval.
+EstimationSession::OwnerLifetimeProbe::OwnerLifetimeProbe() {
+  testing::recordSessionOwnerConstructed();
+}
+
+// Ends the interval after frontend, mapping, and every scratch owner is gone.
+EstimationSession::OwnerLifetimeProbe::~OwnerLifetimeProbe() {
+  testing::recordSessionOwnerDestroyed();
+}
+#endif
 
 // Constructs all-cold owners and consumes an optional trigger exactly once.
 EstimationSession::EstimationSession(
@@ -92,11 +107,22 @@ MappingResult EstimationSession::process(
       group, *first_lidar_time_seconds_, request);
 }
 
+// Copies bounded map and rebuild-log ownership from this cold session.
+MappingMemoryStatistics EstimationSession::mapMemoryStatistics() const {
+  return mapping_.memoryStatistics();
+}
+
 #ifdef FAST_LIO_MAPPING_ENGINE_TESTING
 // Arms one real late map-commit failure in the testable mapping owner.
 void EstimationSession::failNextMapCommitForTest() {
   MappingEngineTestAccess::
       failNextMapCommitAfterDownsampledAdd(mapping_);
+}
+
+// Arms one real late map-capacity fail-stop in the testable mapping owner.
+void EstimationSession::failNextMapCapacityForTest() {
+  MappingEngineTestAccess::
+      failNextMapCapacityAfterDownsampledAdd(mapping_);
 }
 #endif
 
@@ -111,6 +137,15 @@ void EstimationSession::setObservedEvictedLidarFrames(
     std::uint64_t count) noexcept {
   observed_evicted_lidar_frames_ = count;
 }
+
+#ifdef FAST_LIO_CORE_TESTING
+// Rebuilds a deterministic map only through the testable mapping archive.
+void EstimationSession::rebuildMapForTest(
+    const std::size_t point_count) {
+  MappingEngineTestAccess::rebuildMapWithDistinctPoints(
+      mapping_, point_count);
+}
+#endif
 
 }  // namespace core
 }  // namespace fast_lio

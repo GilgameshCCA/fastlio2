@@ -99,6 +99,7 @@ class MonitorTest(unittest.TestCase):
             self.assertEqual(marker["driver_phase"], "evaluate")
             self.assertEqual(marker["phase_send_monotonic_ns"], first + 1)
             self.assertGreaterEqual(marker["phase_receive_monotonic_ns"], first)
+            self.assertEqual(reader.observed_phases, ["warmup", "evaluate"])
 
     def test_phase_reader_rejects_a_malformed_producer_marker(self):
         """Malformed producer input closes with an error instead of stale phase data."""
@@ -224,13 +225,39 @@ class MonitorTest(unittest.TestCase):
                 stdout=subprocess.PIPE, text=True)
             target_pid = int(owner.stdout.readline().strip())
             owner.stdout.close()
-            command = self.monitor_command(target_pid, root, "--max-samples", "100")
-            result = subprocess.run(command, text=True, capture_output=True, check=False)
+            command = self.monitor_command(
+                target_pid, root, "--max-samples", "100")
+            result = subprocess.run(
+                command, text=True, capture_output=True, check=False)
             owner.wait(timeout=2)
             self.assertEqual(result.returncode, 0, result.stderr)
-            summary = json.loads((root / "summary.json").read_text(encoding="utf-8"))
+            summary = json.loads(
+                (root / "summary.json").read_text(encoding="utf-8"))
             self.assertEqual(summary["exit"]["reason"], "target_exited")
             self.assertGreater(summary["total_samples"], 0)
+
+    def test_cli_closes_when_an_unreaped_target_becomes_zombie(self):
+        """A zombie with no RSS fields is a completed target, not bad proc data."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            owner = subprocess.Popen(
+                [sys.executable, "-c",
+                 "import os,time; p=os.fork(); "
+                 "(time.sleep(0.08), os._exit(0)) if p == 0 else "
+                 "(print(p, flush=True), time.sleep(0.25), os.waitpid(p, 0))"],
+                stdout=subprocess.PIPE, text=True)
+            target_pid = int(owner.stdout.readline().strip())
+            owner.stdout.close()
+            command = self.monitor_command(
+                target_pid, root, "--max-samples", "100")
+            result = subprocess.run(
+                command, text=True, capture_output=True, check=False)
+            owner.wait(timeout=2)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary = json.loads(
+                (root / "summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["exit"]["reason"], "target_exited")
+            self.assertTrue(summary["summary_valid"])
 
 
 if __name__ == "__main__":

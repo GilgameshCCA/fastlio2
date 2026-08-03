@@ -70,9 +70,15 @@ class EstimationSession {
       const MeasurementGroup& group,
       MappingOutputRequest request);
 
+  // Copies bounded map and rebuild-log ownership from this cold session.
+  MappingMemoryStatistics mapMemoryStatistics() const;
+
 #ifdef FAST_LIO_MAPPING_ENGINE_TESTING
   // Arms one real late map-commit failure in the testable mapping owner.
   void failNextMapCommitForTest();
+
+  // Arms one real late map-capacity fail-stop in the testable mapping owner.
+  void failNextMapCapacityForTest();
 #endif
 
   // Returns the latest frontend eviction total for cumulative accounting.
@@ -82,10 +88,28 @@ class EstimationSession {
   void setObservedEvictedLidarFrames(std::uint64_t count) noexcept;
 
  private:
+#ifdef FAST_LIO_CORE_TESTING
+  // Lives before and is destroyed after every real test-session owner.
+  class OwnerLifetimeProbe {
+   public:
+    // Accounts one new candidate or committed owner.
+    OwnerLifetimeProbe();
+    // Accounts release only after all later-declared owners are destroyed.
+    ~OwnerLifetimeProbe();
+  };
+
+  OwnerLifetimeProbe owner_lifetime_probe_;
+#endif
   SensorFrontend frontend_;
   MappingEngine mapping_;
   std::optional<double> first_lidar_time_seconds_;
   std::uint64_t observed_evicted_lidar_frames_ = 0;
+
+#ifdef FAST_LIO_CORE_TESTING
+ public:
+  // Rebuilds only the current test map while the core worker is idle.
+  void rebuildMapForTest(std::size_t point_count);
+#endif
 };
 
 }  // namespace core

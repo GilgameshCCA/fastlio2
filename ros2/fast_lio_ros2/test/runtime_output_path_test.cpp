@@ -59,7 +59,7 @@ TEST(RuntimeOutputPathTest, GatesEveryTenthRetainedResultAndPublishesValues) {
   ASSERT_TRUE(consumePathCandidate(*output, tenth, 10));
 
   const auto& path = output->preparedResult().path;
-  ASSERT_TRUE(path.has_value());
+  ASSERT_NE(path, nullptr);
   ASSERT_EQ(path->poses.size(), 1U);
   EXPECT_EQ(path->header.frame_id, "camera_init");
   EXPECT_EQ(path->header.stamp.sec, 7);
@@ -84,10 +84,15 @@ TEST(RuntimeOutputPathTest, KeepsLatestThousandPosesAndResetsPerSession) {
   EXPECT_EQ(snapshot.session_retained_result_count, 10010U);
   EXPECT_EQ(snapshot.path_pose_count, RuntimeOutput::kMaximumPathPoses);
   const auto& path = output->preparedResult().path;
-  ASSERT_TRUE(path.has_value());
+  ASSERT_NE(path, nullptr);
   ASSERT_EQ(path->poses.size(), 1000U);
   EXPECT_DOUBLE_EQ(path->poses.front().pose.position.x, 30.0);
   EXPECT_DOUBLE_EQ(path->poses.back().pose.position.x, 10020.0);
+  EXPECT_EQ(
+      snapshot.path_pose_capacity, RuntimeOutput::kMaximumPathPoses);
+  EXPECT_EQ(
+      snapshot.prepared_path_pose_capacity,
+      RuntimeOutput::kMaximumPathPoses);
 
   ASSERT_EQ(output->closeSession(1), RuntimeOutputStatus::kSuccess);
   ASSERT_EQ(output->resetSession(2), RuntimeOutputStatus::kSuccess);
@@ -96,6 +101,12 @@ TEST(RuntimeOutputPathTest, KeepsLatestThousandPosesAndResetsPerSession) {
     EXPECT_FALSE(consumePathCandidate(*output, result, 10010 + index));
   }
   EXPECT_EQ(output->snapshot().path_pose_count, 0U);
+  EXPECT_EQ(
+      output->snapshot().path_pose_capacity,
+      RuntimeOutput::kMaximumPathPoses);
+  EXPECT_EQ(
+      output->snapshot().prepared_path_pose_capacity,
+      RuntimeOutput::kMaximumPathPoses);
   const auto tenth = makeRuntimeResult(2, 30.0, points);
   EXPECT_TRUE(consumePathCandidate(*output, tenth, 10020));
   EXPECT_EQ(output->snapshot().path_pose_count, 1U);
