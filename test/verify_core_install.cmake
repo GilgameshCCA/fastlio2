@@ -44,7 +44,6 @@ foreach(testing IN ITEMS ON OFF)
     "${CMAKE_COMMAND}"
     -S "${FAST_LIO_SOURCE_DIR}"
     -B "${build_directory}"
-    -DFAST_LIO_BUILD_ROS1=OFF
     -DBUILD_TESTING=${testing}
     -DCMAKE_BUILD_TYPE=Release
     -DCMAKE_INSTALL_PREFIX=${install_prefix}

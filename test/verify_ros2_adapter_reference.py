@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Verify the frozen Phase 5 ROS 2 adapter reference and production presence.
+"""Verify the frozen Phase 5 migration evidence and ROS 2 production presence.
 
-The reference-only mode is green at the migration checkpoint. The default
-mode is deliberately red until every required ROS 2 package surface exists.
-The expected-missing mode is an explicit harness for that checkpoint red state
-and is not registered in the default CTest suite.
+Reference-only mode reads the ROS 1 migration sources from the frozen Phase 5
+Git commit. Default mode additionally requires every current ROS 2 production
+surface. Expected-missing mode remains an unregistered checkpoint harness.
 """
 
 import argparse
 import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -17,6 +17,7 @@ from pathlib import Path
 REPOSITORY = Path(__file__).resolve().parents[1]
 REFERENCE_DIRECTORY = REPOSITORY / "test/data/ros2_adapter"
 SHA256SUMS = REFERENCE_DIRECTORY / "SHA256SUMS"
+FROZEN_SOURCE_COMMIT = "c473567526391f4e67fc33dad5c642d36da715dc"
 TASK_DOCUMENT_PATHS = (
     REPOSITORY / "重构文档/重构执行文档/五期重构任务.md",
     REPOSITORY / "重构文档/重构执行文档/归档/五期重构任务.md",
@@ -105,6 +106,26 @@ def file_sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def frozen_source(relative):
+    """Read one Phase 5 migration source blob from the frozen Git commit."""
+    result = subprocess.run(
+        ["git", "-C", str(REPOSITORY), "show",
+         "{}:{}".format(FROZEN_SOURCE_COMMIT, relative)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False)
+    require(result.returncode == 0,
+            "missing frozen source: {}".format(relative))
+    return result.stdout
+
+
+def frozen_json(relative):
+    """Parse one frozen JSON source while rejecting duplicate object keys."""
+    return json.loads(
+        frozen_source(relative).decode("utf-8"),
+        object_pairs_hook=unique_json_object)
+
+
 def load_task_document():
     """Load the unique Phase 5 task document before or after archiving."""
     existing = [path for path in TASK_DOCUMENT_PATHS if path.is_file()]
@@ -113,10 +134,9 @@ def load_task_document():
     return existing[0].read_text(encoding="utf-8")
 
 
-def verify_evolved_source(relative):
+def verify_evolved_source(relative, payload):
     """Require one exact authorized insertion over its frozen baseline."""
     expected, insertion = IMPLEMENTATION_EVOLVED_CORE_SOURCES[relative]
-    payload = (REPOSITORY / relative).read_bytes()
     require(payload.count(insertion) == 1,
             "authorized core insertion differs: {}".format(relative))
     baseline = payload.replace(insertion, b"", 1)
@@ -146,6 +166,9 @@ def verify_sha256sums():
 
 def verify_source_inventory(inventory, canonical):
     """Verify frozen source provenance and unchanged ROS 1 surfaces."""
+    require(inventory["source_policy"]["frozen_git_commit"] ==
+            FROZEN_SOURCE_COMMIT,
+            "frozen migration source commit differs")
     surface = inventory["observable_surface"]
     canonical_names = [entry["name"] for entry in canonical["parameters"]]
     require(surface["parameter_count"] == 32, "ROS 1 parameter count must be 32")
@@ -164,20 +187,19 @@ def verify_source_inventory(inventory, canonical):
         "gap analysis must retain the one session-time field gap")
     inventory_paths = {source["path"] for source in inventory["sources"]}
     for source in inventory["sources"]:
-        path = REPOSITORY / source["path"]
-        require(path.is_file(), "missing inventory source: {}".format(source["path"]))
+        payload = frozen_source(source["path"])
         if source["path"] in IMPLEMENTATION_EVOLVED_CORE_SOURCES:
             require(IMPLEMENTATION_EVOLVED_CORE_SOURCES[source["path"]][0] ==
                     source["sha256"],
                     "authorized baseline differs from inventory: {}".format(
                         source["path"]))
-            verify_evolved_source(source["path"])
+            verify_evolved_source(source["path"], payload)
             continue
-        require(file_sha256(path) == source["sha256"],
+        require(hashlib.sha256(payload).hexdigest() == source["sha256"],
                 "inventory source SHA mismatch: {}".format(source["path"]))
     for relative in IMPLEMENTATION_EVOLVED_CORE_SOURCES:
         if relative not in inventory_paths:
-            verify_evolved_source(relative)
+            verify_evolved_source(relative, frozen_source(relative))
 
 
 def verify_parameter_mapping(interface, canonical):
@@ -428,9 +450,8 @@ def verify_reference():
     interface = load_json("ros2_interface_expected.json")
     runtime = load_json("runtime_contract_expected.json")
     logging = load_json("logging_manifest.json")
-    with (REPOSITORY / "test/data/sensor_frontend/ros1_interface_manifest.json").open(
-            encoding="utf-8") as stream:
-        canonical = json.load(stream, object_pairs_hook=unique_json_object)
+    canonical = frozen_json(
+        "test/data/sensor_frontend/ros1_interface_manifest.json")
     verify_source_inventory(inventory, canonical)
     verify_parameter_mapping(interface, canonical)
     verify_graph(interface)

@@ -1,7 +1,0 @@
-<launch>
-  <arg name="rviz" default="false" />
-  <include file="$(find fast_lio)/launch/mapping_mid360.launch">
-    <arg name="rviz" value="$(arg rviz)" />
-    <arg name="launch_prefix" value="gdb -ex run --args" />
-  </include>
-</launch>

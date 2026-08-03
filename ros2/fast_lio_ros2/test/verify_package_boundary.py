@@ -37,7 +37,12 @@ def verify_cache(build_directory, core_prefix):
     require(cache_path.is_file(), "missing CMakeCache.txt")
     cache = cache_path.read_text(encoding="utf-8", errors="replace")
     expected = resolved(core_prefix / "lib/cmake/fast_lio")
-    require("fast_lio_DIR:PATH={}".format(expected) in cache,
+    configured = [
+        line.split("=", 1)[1]
+        for line in cache.splitlines()
+        if line.startswith("fast_lio_DIR:") and "=" in line
+    ]
+    require(len(configured) == 1 and resolved(Path(configured[0])) == expected,
             "fast_lio_DIR is not the external core install")
 
 
@@ -102,16 +107,12 @@ def verify_install(install_prefix, repository_root):
         "installed ROS 2 license differs from the repository license")
 
 
-def verify_source_metadata(package_source, repository_root):
+def verify_source_metadata(package_source):
     """Verify package license/dependencies and reject boundary violations."""
     package_xml = (package_source / "package.xml").read_text(encoding="utf-8")
-    ros1_package_xml = (repository_root / "package.xml").read_text(
-        encoding="utf-8")
     cmake = (package_source / "CMakeLists.txt").read_text(encoding="utf-8")
     require("<license>GPLv2</license>" in package_xml,
             "ROS 2 package license is not GPLv2")
-    require("<license>GPLv2</license>" in ros1_package_xml,
-            "ROS 1 package license is not GPLv2")
     require("<depend>builtin_interfaces</depend>" in package_xml,
             "ROS 2 builtin_interfaces manifest dependency is missing")
     require("find_package(builtin_interfaces REQUIRED)" in cmake,
@@ -148,8 +149,7 @@ def main():
             arguments.repository_root,
             arguments.core_prefix)
         verify_install(arguments.install_prefix, arguments.repository_root)
-        verify_source_metadata(
-            arguments.package_source, arguments.repository_root)
+        verify_source_metadata(arguments.package_source)
     except (AssertionError, KeyError, OSError, TypeError, ValueError) as error:
         print("ROS2 package boundary verification failed: {}".format(error),
               file=sys.stderr)

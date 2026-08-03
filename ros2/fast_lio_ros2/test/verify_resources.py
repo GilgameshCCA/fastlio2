@@ -3,8 +3,7 @@
 
 Public interface: CTest supplies the repository, package source, and isolated
 install prefix. The verifier loads the installed Python launch descriptions,
-parses YAML/RViz values, verifies referenced RViz plugins, and confirms the
-four canonical ROS 1 resources retain their frozen hashes.
+parses YAML/RViz values, and verifies referenced RViz plugins.
 
 Boundary: this test validates static resource composition and installation.
 The separate installed-launch test owns process startup/shutdown behavior; no
@@ -12,7 +11,6 @@ Driver2 process, composable container, or application topic is created here.
 """
 
 import argparse
-import hashlib
 import importlib.util
 import json
 import sys
@@ -24,16 +22,6 @@ from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch_ros.actions import Node
 
 
-ROS1_HASHES = {
-    "config/mid360.yaml":
-        "edb0393a3c6ca64ce64eb615eb60bbcf58615129952eb7899197e475102814cd",
-    "launch/mapping_mid360.launch":
-        "4c5b3220683e6725b35daa29b35115233f1fc3447c36a6e9864a4bfc2e3a9de6",
-    "launch/gdb_debug_example.launch":
-        "c5efc6673be0af9c19774d60e82666cf76cef18cf7f120f1b85d7e65926a0ffb",
-    "rviz_cfg/loam_livox.rviz":
-        "cea6f0134e2b63feb5d619510823a827fd598f8b5542f42db58a4df952d89947",
-}
 RESOURCE_PATHS = (
     "config/mid360.yaml",
     "launch/mapping_mid360.launch.py",
@@ -48,22 +36,10 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def sha256(path):
-    """Return one lowercase file SHA-256."""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def load_json(path):
     """Load one expected-contract JSON object."""
     with path.open(encoding="utf-8") as stream:
         return json.load(stream)
-
-
-def verify_ros1_unchanged(repository):
-    """Prove the four canonical ROS 1 resources remain byte-identical."""
-    for relative, expected in ROS1_HASHES.items():
-        require(sha256(repository / relative) == expected,
-                "ROS 1 resource changed: {}".format(relative))
 
 
 def verify_install(source, install_share):
@@ -191,7 +167,6 @@ def main():
     expected = arguments.repository / "test/data/ros2_adapter/ros2_interface_expected.json"
     install_share = arguments.install_prefix / "share/fast_lio_ros2"
     try:
-        verify_ros1_unchanged(arguments.repository)
         verify_install(arguments.source, install_share)
         verify_config(arguments.source / "config/mid360.yaml", expected)
         verify_launch(install_share)

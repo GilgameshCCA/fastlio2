@@ -2,6 +2,7 @@
   "schema_version": 1,
   "scope": "current ROS 1 observable surface used as the Phase 5 migration source",
   "source_policy": {
+    "frozen_git_commit": "c473567526391f4e67fc33dad5c642d36da715dc",
     "canonical_manifest_is_immutable": true,
     "natural_language_log_messages_are_contract": false,
     "algorithm_fixtures_copied": false,
