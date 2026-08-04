@@ -28,7 +28,7 @@ laserMapping:
     "feature_extract_enable": false
     "runtime_pos_log_enable": false
     "mapping/extrinsic_est_en": false
-    "pcd_save/pcd_save_en": true
+    "pcd_save/pcd_save_en": false
     "pcd_save/interval": 50
     "mapping/extrinsic_T": [-0.011, -0.02329, 0.04412]
     "mapping/extrinsic_R":

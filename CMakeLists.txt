@@ -5,6 +5,7 @@ option(FAST_LIO_ENABLE_SANITIZERS
   "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 include(CTest)
+include(CheckCXXSourceCompiles)
 include(CMakePackageConfigHelpers)
 include(GNUInstallDirs)
 
@@ -31,6 +32,34 @@ find_package(Eigen3 3.1 REQUIRED)
 find_package(OpenMP REQUIRED COMPONENTS CXX)
 find_package(Threads REQUIRED)
 find_package(PCL 1.8 REQUIRED COMPONENTS common filters)
+
+string(REGEX MATCH "^[0-9]+" FAST_LIO_CXX_COMPILER_MAJOR
+  "${CMAKE_CXX_COMPILER_VERSION}")
+if(FAST_LIO_CXX_COMPILER_MAJOR STREQUAL "")
+  message(FATAL_ERROR "Unable to determine the C++ compiler major version")
+endif()
+
+check_cxx_source_compiles(
+  "#include <string>
+   #if !defined(_GLIBCXX_USE_CXX11_ABI) || _GLIBCXX_USE_CXX11_ABI != 0
+   #error unexpected libstdc++ ABI
+   #endif
+   int main() { return 0; }"
+  FAST_LIO_GLIBCXX_ABI_IS_0)
+check_cxx_source_compiles(
+  "#include <string>
+   #if !defined(_GLIBCXX_USE_CXX11_ABI) || _GLIBCXX_USE_CXX11_ABI != 1
+   #error unexpected libstdc++ ABI
+   #endif
+   int main() { return 0; }"
+  FAST_LIO_GLIBCXX_ABI_IS_1)
+if(FAST_LIO_GLIBCXX_ABI_IS_0)
+  set(FAST_LIO_GLIBCXX_ABI 0)
+elseif(FAST_LIO_GLIBCXX_ABI_IS_1)
+  set(FAST_LIO_GLIBCXX_ABI 1)
+else()
+  set(FAST_LIO_GLIBCXX_ABI not-applicable)
+endif()
 
 include(ProcessorCount)
 ProcessorCount(FAST_LIO_PROCESSOR_COUNT)
@@ -737,6 +766,19 @@ if(FAST_LIO_BUILD_TESTS)
         --build-dir "${CMAKE_CURRENT_BINARY_DIR}"
         --repetitions 1
     )
+    add_test(NAME fast_lio_phase7_retirement_test
+      COMMAND
+        "${Python3_EXECUTABLE}"
+        -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/test/verify_phase7_retirement.py"
+        --source-root "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    add_test(NAME fast_lio_ros2_adapter_reference_test
+      COMMAND
+        "${Python3_EXECUTABLE}"
+        -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/test/verify_ros2_adapter_reference.py"
+    )
     add_test(NAME phase6_memory_data_test
       COMMAND
         "${Python3_EXECUTABLE}"
@@ -812,6 +854,11 @@ if(FAST_LIO_BUILD_TESTS)
     endif()
     set_tests_properties(fast_lio_phase4_reference_test PROPERTIES
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    set_tests_properties(
+      fast_lio_phase7_retirement_test
+      fast_lio_ros2_adapter_reference_test
+      PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     )
     set_tests_properties(
       phase6_memory_data_test

@@ -2,11 +2,11 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <new>
 #include <shared_mutex>
-#include <stdio.h>
 #include <queue>
 #include <stdexcept>
 #include <pthread.h>
@@ -387,14 +387,16 @@ private:
     };
 
     // Multi-thread Tree Rebuild
-    bool termination_flag = false;
+    std::atomic<bool> termination_flag{false};
     bool rebuild_flag = false;
     pthread_t rebuild_thread;
     bool rebuild_thread_started = false;
-    pthread_mutex_t termination_flag_mutex_lock, working_flag_mutex;
+    pthread_mutex_t working_flag_mutex;
     pthread_mutex_t rebuild_logger_mutex_lock, points_deleted_rebuild_mutex_lock;
     // Serializes rebuild selection through candidate construction and retirement.
     std::mutex rebuild_selection_mutex;
+    // Sleeps the worker until a rebuild selection or shutdown is published.
+    std::condition_variable rebuild_condition;
     bool rebuild_pending = false;
     // Protects every access to the published node graph and rebuild pointer.
     mutable std::shared_mutex tree_state_mutex;

@@ -161,6 +161,17 @@ foreach(testing IN ITEMS ON OFF)
   endforeach()
 
   file(READ "${package_directory}/fast_lioConfig.cmake" package_config)
+  foreach(required_abi_guard IN ITEMS
+      "CMAKE_CXX_COMPILER_ID STREQUAL"
+      "FAST_LIO_CONSUMER_GLIBCXX_ABI_MATCHES"
+      "find_dependency(PCL"
+      "EXACT COMPONENTS common")
+    string(FIND "${package_config}" "${required_abi_guard}" position)
+    if(position EQUAL -1)
+      message(FATAL_ERROR
+        "installed package lacks ABI guard: ${required_abi_guard}")
+    endif()
+  endforeach()
   foreach(forbidden_dependency IN ITEMS
       catkin
       livox_ros_driver

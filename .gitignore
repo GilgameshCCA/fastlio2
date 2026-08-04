@@ -1,4 +1,5 @@
 build
+/mid360/
 Log/*.png
 Log/*.txt
 Log/*.csv

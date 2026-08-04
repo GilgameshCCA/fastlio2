@@ -647,6 +647,7 @@ def run_node(args, manifest, baseline, repetition, oracle_results):
         "--params-file", str(args.config),
         "-p", f"common/output_directory:={run_directory / 'runtime'}",
         "-p", "runtime_pos_log_enable:=true",
+        "-p", "pcd_save/pcd_save_en:=true",
         "--log-level", "laserMapping:=debug",
     ], env=environment, stdout=node_log, stderr=subprocess.STDOUT)
     observer = monitor = None

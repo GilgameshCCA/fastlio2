@@ -23,13 +23,13 @@ class Mid360PreprocessorTestAccess;
  */
 struct Mid360PreprocessorConfig {
   // Enables the feature-extraction path; false selects uniform filtering.
-  bool feature_enabled;
+  bool feature_enabled = false;
   // Number of zero-based scan lines accepted from each frame.
-  int scan_lines;
+  int scan_lines = 4;
   // Points closer than this distance in metres are ignored.
-  double blind;
+  double blind = 0.01;
   // Sampling interval for default points and feature-path surface points.
-  int point_filter_num;
+  int point_filter_num = 1;
 };
 
 /**

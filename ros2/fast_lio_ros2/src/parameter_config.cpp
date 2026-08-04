@@ -120,7 +120,12 @@ AdapterConfig declareAndReadAdapterConfig(rclcpp::Node& node) {
   config.core.mapping.maximum_iterations = checkedInt(
       node.declare_parameter<std::int64_t>("max_iteration", 4),
       "max_iteration");
-  (void)node.declare_parameter<std::string>("map_file_path", "");
+  const std::string map_file_path =
+      node.declare_parameter<std::string>("map_file_path", "");
+  if (!map_file_path.empty()) {
+    throw std::invalid_argument(
+        "map_file_path is unsupported and must remain empty");
+  }
   config.lidar_topic = node.declare_parameter<std::string>(
       "common/lid_topic", "/livox/lidar");
   config.imu_topic = node.declare_parameter<std::string>(
@@ -132,7 +137,12 @@ AdapterConfig declareAndReadAdapterConfig(rclcpp::Node& node) {
           "common/time_offset_lidar_to_imu", 0.0);
   config.runtime.output_directory =
       node.declare_parameter<std::string>("common/output_directory", "");
-  (void)node.declare_parameter<double>("filter_size_corner", 0.5);
+  const double corner_filter_size =
+      node.declare_parameter<double>("filter_size_corner", 0.5);
+  if (corner_filter_size != 0.5) {
+    throw std::invalid_argument(
+        "filter_size_corner is unsupported and must remain 0.5");
+  }
   config.core.mapping.scan_voxel_leaf_size =
       node.declare_parameter<double>("filter_size_surf", 0.5);
   config.core.mapping.map_voxel_leaf_size =

@@ -43,7 +43,7 @@
         "ros1_type": "string",
         "ros2_type": "STRING",
         "target_type": "string",
-        "production_state": "read_but_unused"
+        "production_state": "compatibility_placeholder_rejects_nonempty"
       },
       {
         "name": "common/lid_topic",
@@ -80,7 +80,7 @@
         "ros1_type": "double",
         "ros2_type": "DOUBLE",
         "target_type": "double",
-        "production_state": "read_but_unused"
+        "production_state": "compatibility_placeholder_requires_0.5"
       },
       {
         "name": "filter_size_surf",
@@ -186,7 +186,9 @@
         "name": "pcd_save/pcd_save_en",
         "ros1_type": "bool",
         "ros2_type": "BOOL",
-        "target_type": "bool"
+        "target_type": "bool",
+        "code_default": false,
+        "launch_value": false
       },
       {
         "name": "pcd_save/interval",

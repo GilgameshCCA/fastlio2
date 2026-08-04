@@ -51,7 +51,7 @@ KD_TREE<PointType>::KD_TREE(
     balance_criterion_param = balance_param;
     downsample_size = box_length;
     Rebuild_Logger.clear();
-    termination_flag = false;
+    termination_flag.store(false, std::memory_order_relaxed);
     start_thread();
 }
 
@@ -344,7 +344,6 @@ void KD_TREE<PointType>::root_alpha(float &alpha_bal, float &alpha_del)
 template <typename PointType>
 void KD_TREE<PointType>::start_thread()
 {
-    pthread_mutex_init(&termination_flag_mutex_lock, NULL);
     pthread_mutex_init(&rebuild_logger_mutex_lock, NULL);
     pthread_mutex_init(&points_deleted_rebuild_mutex_lock, NULL);
     pthread_mutex_init(&working_flag_mutex, NULL);
@@ -352,29 +351,30 @@ void KD_TREE<PointType>::start_thread()
         &rebuild_thread, NULL, multi_thread_ptr, (void *)this);
     if (create_result != 0)
     {
-        pthread_mutex_destroy(&termination_flag_mutex_lock);
         pthread_mutex_destroy(&rebuild_logger_mutex_lock);
         pthread_mutex_destroy(&points_deleted_rebuild_mutex_lock);
         pthread_mutex_destroy(&working_flag_mutex);
         throw std::runtime_error("ikd rebuild worker could not start");
     }
     rebuild_thread_started = true;
-    printf("Multi thread started \n");
 }
 
 // Signals and joins the rebuild worker before destroying shared mutex state.
 template <typename PointType>
 void KD_TREE<PointType>::stop_thread()
 {
-    pthread_mutex_lock(&termination_flag_mutex_lock);
-    termination_flag = true;
-    pthread_mutex_unlock(&termination_flag_mutex_lock);
+    termination_flag.store(true, std::memory_order_release);
+    // Synchronize with the worker's wait transition before notifying it.
+    {
+        const std::lock_guard<std::mutex> selection_lock(
+            rebuild_selection_mutex);
+    }
+    rebuild_condition.notify_all();
     if (rebuild_thread_started)
     {
         pthread_join(rebuild_thread, NULL);
         rebuild_thread_started = false;
     }
-    pthread_mutex_destroy(&termination_flag_mutex_lock);
     pthread_mutex_destroy(&rebuild_logger_mutex_lock);
     pthread_mutex_destroy(&points_deleted_rebuild_mutex_lock);
     pthread_mutex_destroy(&working_flag_mutex);
@@ -402,20 +402,15 @@ void KD_TREE<PointType>::multi_thread_rebuild()
 {
     while (true)
     {
-        pthread_mutex_lock(&termination_flag_mutex_lock);
-        const bool terminated = termination_flag;
-        pthread_mutex_unlock(&termination_flag_mutex_lock);
-        if (terminated)
-            break;
-
         std::unique_lock<std::mutex> selection_lock(
             rebuild_selection_mutex);
-        if (!rebuild_pending)
+        rebuild_condition.wait(selection_lock, [this]
         {
-            selection_lock.unlock();
-            usleep(100);
-            continue;
-        }
+            return rebuild_pending ||
+                   termination_flag.load(std::memory_order_acquire);
+        });
+        if (termination_flag.load(std::memory_order_acquire))
+            break;
         std::unique_lock<std::shared_mutex> tree_lock(
             tree_state_mutex);
         if (Rebuild_Ptr == nullptr)
@@ -423,7 +418,6 @@ void KD_TREE<PointType>::multi_thread_rebuild()
             rebuild_pending = false;
             tree_lock.unlock();
             selection_lock.unlock();
-            usleep(100);
             continue;
         }
 
@@ -466,9 +460,8 @@ void KD_TREE<PointType>::multi_thread_rebuild()
                     if (!pause_rebuild_after_snapshot_for_testing)
                         break;
                 }
-                pthread_mutex_lock(&termination_flag_mutex_lock);
-                const bool stop_requested = termination_flag;
-                pthread_mutex_unlock(&termination_flag_mutex_lock);
+                const bool stop_requested =
+                    termination_flag.load(std::memory_order_acquire);
                 if (stop_requested)
                 {
                     tree_lock.lock();
@@ -579,9 +572,7 @@ void KD_TREE<PointType>::multi_thread_rebuild()
             tree_lock.unlock();
             selection_lock.unlock();
         }
-        usleep(100);
     }
-    printf("Rebuild thread terminated normally\n");
 }
 
 // Applies one replay record to a detached candidate; empty roots are valid.
@@ -1174,6 +1165,7 @@ bool KD_TREE<PointType>::request_root_rebuild_for_testing()
         return false;
     Rebuild_Ptr = &Root_Node;
     rebuild_pending = true;
+    rebuild_condition.notify_one();
     return true;
 }
 
@@ -1313,6 +1305,7 @@ void KD_TREE<PointType>::Rebuild(KD_TREE_NODE **root)
             {
                 Rebuild_Ptr = root;
                 rebuild_pending = true;
+                rebuild_condition.notify_one();
             }
         }
     }

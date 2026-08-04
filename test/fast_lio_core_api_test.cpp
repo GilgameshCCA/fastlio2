@@ -91,6 +91,8 @@ static_assert(
 
 // Runs the public-header and compile-time API contract checks.
 int main() {
+  const FastLioCore default_core(
+      fast_lio::core::FastLioCoreConfig{});
   const MapMemoryStatistics memory;
   const bool memory_defaults_are_zero =
       memory.published_nodes == 0U &&

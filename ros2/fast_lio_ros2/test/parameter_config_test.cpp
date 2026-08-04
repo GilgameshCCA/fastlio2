@@ -192,7 +192,7 @@ TEST_F(ParameterConfigTest, LoadsFrozenLaunchValues) {
   EXPECT_TRUE(config.publication.scan_enabled);
   EXPECT_TRUE(config.publication.dense_enabled);
   EXPECT_TRUE(config.publication.body_scan_enabled);
-  EXPECT_TRUE(config.runtime.pcd_enabled);
+  EXPECT_FALSE(config.runtime.pcd_enabled);
   EXPECT_EQ(config.runtime.pcd_interval, 50);
   EXPECT_EQ(config.core.result_queue_capacity, 4U);
   EXPECT_EQ(config.core.frontend.max_points_per_frame, 80000U);
@@ -265,6 +265,16 @@ TEST_F(ParameterConfigTest, RejectsInvalidAdapterValues) {
   {
     auto node = makeNode({rclcpp::Parameter(
         "pcd_save/interval", std::int64_t{101})});
+    EXPECT_THROW(declareAndReadAdapterConfig(*node), std::invalid_argument);
+  }
+  {
+    auto node = makeNode({rclcpp::Parameter(
+        "map_file_path", std::string{"map.pcd"})});
+    EXPECT_THROW(declareAndReadAdapterConfig(*node), std::invalid_argument);
+  }
+  {
+    auto node = makeNode({rclcpp::Parameter(
+        "filter_size_corner", 0.25)});
     EXPECT_THROW(declareAndReadAdapterConfig(*node), std::invalid_argument);
   }
 }

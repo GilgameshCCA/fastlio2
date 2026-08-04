@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""Verify the frozen Phase 5 migration evidence and ROS 2 production presence.
+"""Verify repository-owned Phase 5 evidence and ROS 2 production presence.
 
-Reference-only mode reads the ROS 1 migration sources from the frozen Phase 5
-Git commit. Default mode additionally requires every current ROS 2 production
-surface. Expected-missing mode remains an unregistered checkpoint harness.
+Reference-only mode reads only committed fixtures, so shallow clones and source
+archives remain reproducible. Default mode additionally requires every current
+ROS 2 production surface. Expected-missing mode remains an unregistered harness.
 """
 
 import argparse
 import hashlib
 import json
-import subprocess
 import sys
 from pathlib import Path
 
@@ -23,6 +22,7 @@ TASK_DOCUMENT_PATHS = (
     REPOSITORY / "重构文档/重构执行文档/归档/五期重构任务.md",
 )
 REFERENCE_FILES = {
+    "test/data/sensor_frontend/ros1_interface_manifest.json",
     "test/data/ros2_adapter/logging_manifest.json",
     "test/data/ros2_adapter/ros1_migration_inventory.json",
     "test/data/ros2_adapter/ros2_interface_expected.json",
@@ -30,29 +30,6 @@ REFERENCE_FILES = {
     "test/ros2_adapter_core_session_time_contract_test.cpp",
     "test/verify_core_session_time_contract.py",
     "test/verify_ros2_adapter_reference.py",
-}
-IMPLEMENTATION_EVOLVED_CORE_SOURCES = {
-    "include/fast_lio/core/fast_lio_result.hpp": (
-        "f75a15118adb34b8bf4e6beceee8ccf7447b635e395a30965dd3aa065e4b083a",
-        b"  // Begin time relative to this session's first ready LiDAR-group anchor.\n"
-        b"  double session_relative_lidar_begin_time_seconds = 0.0;\n",
-    ),
-    "src/core/mapping_engine.cpp": (
-        "573850675f798504d2aa42d537e944e62cc0b9e8f8d4fe05a197c495f00cee3c",
-        b"  result.session_relative_lidar_begin_time_seconds =\n"
-        b"      measurement.lidar_begin_time_seconds -\n"
-        b"      first_lidar_time_seconds;\n",
-    ),
-    "src/core/mapping_engine.hpp": (
-        "c41df8c33d17db1a3679f3d1adb7a3c503cf950ac97a1b03c79a46b29f64248b",
-        b"  // Current begin time minus this session's first ready-group anchor.\n"
-        b"  double session_relative_lidar_begin_time_seconds = 0.0;\n",
-    ),
-    "src/core/result_pool_materialization.cpp": (
-        "44a007d13d5afe8a8e725e6a8422cb830e35ccb9ea65371d517f62d7eeedefeb",
-        b"  target.result.session_relative_lidar_begin_time_seconds =\n"
-        b"      mapping_result.session_relative_lidar_begin_time_seconds;\n",
-    ),
 }
 PRODUCTION_FILES = (
     "ros2/fast_lio_ros2/package.xml",
@@ -101,29 +78,18 @@ def load_json(name):
     return value
 
 
+def load_repository_json(relative):
+    """Load one repository-relative JSON fixture with duplicate-key checks."""
+    path = REPOSITORY / relative
+    with path.open(encoding="utf-8") as stream:
+        value = json.load(stream, object_pairs_hook=unique_json_object)
+    require(type(value) is dict, "{} root must be an object".format(relative))
+    return value
+
+
 def file_sha256(path):
     """Return the lowercase SHA-256 of one repository file."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def frozen_source(relative):
-    """Read one Phase 5 migration source blob from the frozen Git commit."""
-    result = subprocess.run(
-        ["git", "-C", str(REPOSITORY), "show",
-         "{}:{}".format(FROZEN_SOURCE_COMMIT, relative)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=False)
-    require(result.returncode == 0,
-            "missing frozen source: {}".format(relative))
-    return result.stdout
-
-
-def frozen_json(relative):
-    """Parse one frozen JSON source while rejecting duplicate object keys."""
-    return json.loads(
-        frozen_source(relative).decode("utf-8"),
-        object_pairs_hook=unique_json_object)
 
 
 def load_task_document():
@@ -132,16 +98,6 @@ def load_task_document():
     require(len(existing) == 1,
             "Phase 5 task document must exist at exactly one valid path")
     return existing[0].read_text(encoding="utf-8")
-
-
-def verify_evolved_source(relative, payload):
-    """Require one exact authorized insertion over its frozen baseline."""
-    expected, insertion = IMPLEMENTATION_EVOLVED_CORE_SOURCES[relative]
-    require(payload.count(insertion) == 1,
-            "authorized core insertion differs: {}".format(relative))
-    baseline = payload.replace(insertion, b"", 1)
-    require(hashlib.sha256(baseline).hexdigest() == expected,
-            "core source differs outside authorized insertion: {}".format(relative))
 
 
 def verify_sha256sums():
@@ -165,10 +121,31 @@ def verify_sha256sums():
 
 
 def verify_source_inventory(inventory, canonical):
-    """Verify frozen source provenance and unchanged ROS 1 surfaces."""
+    """Verify historical provenance metadata and the ROS 1 interface fixture."""
     require(inventory["source_policy"]["frozen_git_commit"] ==
             FROZEN_SOURCE_COMMIT,
             "frozen migration source commit differs")
+    sources = inventory["sources"]
+    paths = [source["path"] for source in sources]
+    require(len(paths) == len(set(paths)) and sources,
+            "migration source inventory paths are empty or duplicated")
+    for source in sources:
+        digest = source["sha256"]
+        require(len(digest) == 64 and all(
+            character in "0123456789abcdef" for character in digest),
+            "invalid migration source SHA: {}".format(source["path"]))
+        require(bool(source["role"]),
+                "migration source role is empty: {}".format(source["path"]))
+    canonical_relative = (
+        "test/data/sensor_frontend/ros1_interface_manifest.json")
+    canonical_source = next(
+        (source for source in sources
+         if source["path"] == canonical_relative), None)
+    require(canonical_source is not None,
+            "migration inventory lacks the canonical ROS 1 fixture")
+    require(canonical_source["sha256"] == file_sha256(
+        REPOSITORY / canonical_relative),
+        "canonical ROS 1 fixture differs from migration inventory")
     surface = inventory["observable_surface"]
     canonical_names = [entry["name"] for entry in canonical["parameters"]]
     require(surface["parameter_count"] == 32, "ROS 1 parameter count must be 32")
@@ -185,21 +162,6 @@ def verify_source_inventory(inventory, canonical):
     require(inventory["result_recoverability"]["overall"].startswith(
         "one minimal read-only timing gap"),
         "gap analysis must retain the one session-time field gap")
-    inventory_paths = {source["path"] for source in inventory["sources"]}
-    for source in inventory["sources"]:
-        payload = frozen_source(source["path"])
-        if source["path"] in IMPLEMENTATION_EVOLVED_CORE_SOURCES:
-            require(IMPLEMENTATION_EVOLVED_CORE_SOURCES[source["path"]][0] ==
-                    source["sha256"],
-                    "authorized baseline differs from inventory: {}".format(
-                        source["path"]))
-            verify_evolved_source(source["path"], payload)
-            continue
-        require(hashlib.sha256(payload).hexdigest() == source["sha256"],
-                "inventory source SHA mismatch: {}".format(source["path"]))
-    for relative in IMPLEMENTATION_EVOLVED_CORE_SOURCES:
-        if relative not in inventory_paths:
-            verify_evolved_source(relative, frozen_source(relative))
 
 
 def verify_parameter_mapping(interface, canonical):
@@ -216,6 +178,11 @@ def verify_parameter_mapping(interface, canonical):
         source = canonical_by_name[entry["name"]]
         require(entry["ros1_type"] == source["type"],
                 "ROS 1 type mismatch for {}".format(entry["name"]))
+    require(parameters[5]["production_state"] ==
+            "compatibility_placeholder_rejects_nonempty" and
+            parameters[11]["production_state"] ==
+            "compatibility_placeholder_requires_0.5",
+            "compatibility-only parameter policy differs")
     interval = parameters[29]
     require(interval["name"] == "pcd_save/interval", "interval index changed")
     require(interval["code_default"] == interval["launch_value"] == 50,
@@ -450,7 +417,7 @@ def verify_reference():
     interface = load_json("ros2_interface_expected.json")
     runtime = load_json("runtime_contract_expected.json")
     logging = load_json("logging_manifest.json")
-    canonical = frozen_json(
+    canonical = load_repository_json(
         "test/data/sensor_frontend/ros1_interface_manifest.json")
     verify_source_inventory(inventory, canonical)
     verify_parameter_mapping(interface, canonical)

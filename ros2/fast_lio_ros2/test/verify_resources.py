@@ -64,6 +64,8 @@ def verify_config(config_path, expected_path):
     require(list(parameters) == names, "config parameter order/names differ")
     require(len(parameters) == expected["count"] == 32,
             "config must contain 32 parameters")
+    require(parameters["pcd_save/pcd_save_en"] is False,
+            "ROS 2 PCD output must default off")
     require(parameters["pcd_save/interval"] == 50,
             "ROS 2 PCD interval must be finite 50")
 

@@ -4,9 +4,36 @@
 # - Exposes fast_lio::core, core_preprocess, and core_frontend.
 # - Resolves Eigen and the PCL common component for consumers.
 # - Does not expose ROS adapters or build-tree-only implementation targets.
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "@CMAKE_CXX_COMPILER_ID@")
+  message(FATAL_ERROR
+    "fast_lio was built with @CMAKE_CXX_COMPILER_ID@, but the consumer uses ${CMAKE_CXX_COMPILER_ID}")
+endif()
+string(REGEX MATCH "^[0-9]+" _fast_lio_consumer_compiler_major
+  "${CMAKE_CXX_COMPILER_VERSION}")
+if(NOT _fast_lio_consumer_compiler_major STREQUAL
+   "@FAST_LIO_CXX_COMPILER_MAJOR@")
+  message(FATAL_ERROR
+    "fast_lio was built with @CMAKE_CXX_COMPILER_ID@ @FAST_LIO_CXX_COMPILER_MAJOR@.x, but the consumer uses ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
+endif()
+
+if(NOT "@FAST_LIO_GLIBCXX_ABI@" STREQUAL "not-applicable")
+  include(CheckCXXSourceCompiles)
+  check_cxx_source_compiles(
+    "#include <string>
+     #if !defined(_GLIBCXX_USE_CXX11_ABI) || _GLIBCXX_USE_CXX11_ABI != @FAST_LIO_GLIBCXX_ABI@
+     #error incompatible libstdc++ ABI
+     #endif
+     int main() { return 0; }"
+    FAST_LIO_CONSUMER_GLIBCXX_ABI_MATCHES)
+  if(NOT FAST_LIO_CONSUMER_GLIBCXX_ABI_MATCHES)
+    message(FATAL_ERROR
+      "fast_lio requires _GLIBCXX_USE_CXX11_ABI=@FAST_LIO_GLIBCXX_ABI@")
+  endif()
+endif()
+
 include(CMakeFindDependencyMacro)
 find_dependency(Eigen3 3.1)
-find_dependency(PCL 1.8 COMPONENTS common)
+find_dependency(PCL @PCL_VERSION@ EXACT COMPONENTS common)
 
 if(NOT TARGET fast_lio::pcl_common)
   add_library(fast_lio::pcl_common INTERFACE IMPORTED)
