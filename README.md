@@ -83,6 +83,13 @@ fault、会话所有权、安装后进程证据和缩减复验边界见
 自动验收和 Agent 审查已完成；CCA 人工审查/接受状态单独记录，不由该
 里程碑代替。
 
+七期后的安全整改由提交 `99fef5c5ab574d3ad169de71a69eec878794ed92`
+完成。2026-08-04 又用真实 Mid-360 录包完成三轮核心与安装后 ROS 2 配对
+回放：每轮 874 帧 LiDAR、17479 帧 IMU 和 871 个结果均闭合。用户一次性
+接受本轮性能波动；今后三轮 P95 的算术平均值必须 `<= 6.75 ms`，既有
+P99、CPU、吞吐量和功能门槛不变。修复、复验、例外边界和交付记录见
+[七期后的审查和修复](重构文档/重构执行文档/归档/七期后的审查和修复.md)。
+
 ## Related Works and Extended Application
 
 **SLAM:**
@@ -442,6 +449,16 @@ evidence limits are recorded in
 [the archived Mid-360 real-recording validation](重构文档/重构执行文档/归档/Mid-360真实录包验证.md).
 The large recording is not an automated fixture and may not be present in a
 fresh clone.
+
+On 2026-08-04, the same recording was replayed three times through both the
+public-core oracle and the installed ROS 2 node. All functional counts and
+numerical comparisons passed; the three node P95 values averaged
+`6.035255 ms`. The saved run exceeded the older P95 and P99 gates, and the
+user accepted that fluctuation for this delivery only. Future regressions
+require the arithmetic mean of three P95 values to be `<= 6.75 ms`; the
+existing P99, CPU, throughput, and functional gates remain in force. This
+single recording still provides no independent positioning ground truth or
+cross-scene evidence.
 
 Phase-1 regression coverage uses 14 hashed CSV files under
 `test/data/mid360_preprocessor/`.

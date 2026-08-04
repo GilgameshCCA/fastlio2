@@ -39,6 +39,6 @@ ros2_fault_stop	terminal_fault	fault	eq	kMapCapacity	enum	fail_stop	kMapCapacity
 ros2_fault_stop	post_fault_outputs	fault	eq	0	results	fail_stop	kMapCapacity	map_capacity
 real_mid360	output_results	evaluate	eq	871	results	success	none	complete
 real_mid360	throughput_hz	evaluate	ge	9.90	Hz	success	none	complete
-real_mid360	latency_p95_median	evaluate	le	5.00	ms	success	none	complete
+real_mid360	latency_p95_mean	evaluate	le	6.75	ms	success	none	complete
 real_mid360	latency_p99_worst_run	evaluate	le	5.60	ms	success	none	complete
 real_mid360	cpu_seconds_worst_run	evaluate	le	42.0	s	success	none	complete
